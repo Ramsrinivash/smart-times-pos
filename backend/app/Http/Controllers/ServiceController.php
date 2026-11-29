@@ -128,7 +128,7 @@ class ServiceController extends Controller
 
                 // If this job has already been delivered and billed, return existing invoice to avoid 500 error on duplicate delivery
                 if ($job->status === 'delivered' && $job->billing_invoice_id) {
-                    $existingSale = Sale::with(['customer', 'saleItems.watch'])->find($job->billing_invoice_id);
+                    $existingSale = Sale::with(['customer', 'items.watch'])->find($job->billing_invoice_id);
                     if ($existingSale) {
                         return response()->json([
                             'message' => 'Job already billed and delivered.',
@@ -273,7 +273,7 @@ class ServiceController extends Controller
                 return response()->json([
                     'message' => 'Service billed and delivered successfully',
                     'id' => $invoiceId,
-                    'sale' => $sale->load(['customer', 'saleItems.watch']),
+                    'sale' => $sale->load(['customer', 'items.watch']),
                     'job' => $job
                 ]);
             });
