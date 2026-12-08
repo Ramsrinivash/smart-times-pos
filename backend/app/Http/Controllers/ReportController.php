@@ -296,17 +296,6 @@ class ReportController extends Controller
         return response()->json($sales);
     }
 
-    public function cancelledSalesBin(Request $request)
-    {
-        $this->ensureSaleCancelColumns();
-        $cancelled = Sale::where('is_cancelled', true)
-            ->with(['customer', 'items.watch', 'cancelledBy:id,name'])
-            ->orderBy('cancelled_at', 'desc')
-            ->get();
-
-        return response()->json($cancelled);
-    }
-
     public function stockValuation(Request $request)
     {
         $totalValuation = (double) Watch::where('status', 'in_stock')->sum('cost_price');
