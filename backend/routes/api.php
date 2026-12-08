@@ -357,6 +357,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/sales', [SalesController::class, 'store']);
     Route::get('/sales/{id}', [SalesController::class, 'show']);
     Route::post('/sales/{id}/settle', [SalesController::class, 'settleDebt']);
+    Route::post('/sales/{id}/cancel', [SalesController::class, 'cancelSale'])->middleware('role:admin');
+    Route::put('/sales/{id}/payment-mode', [SalesController::class, 'updatePaymentMode'])->middleware('role:admin');
 
     // Sales Returns Routes
     Route::get('/returns', [ReturnController::class, 'index']);
@@ -398,6 +400,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/reports/profit', [ReportController::class, 'profitReport']);
         Route::get('/reports/supplier-dues', [ReportController::class, 'supplierDuesReport']);
         Route::get('/reports/purchase-ledger', [ReportController::class, 'purchaseLedger']);
+        Route::get('/reports/sales-bin', [ReportController::class, 'cancelledSalesBin'])->middleware('role:admin');
     });
 
     // Attendance & Payroll Routes (Admin/Manager only)

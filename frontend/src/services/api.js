@@ -256,6 +256,23 @@ export const api = {
     return requestWithFallback('/returns', { method: 'POST', body: JSON.stringify(data) }, () => mockAPI.addSalesReturn(data));
   },
 
+  // Sales Admin Actions (Cancel / Move to Bin, Edit Payment Mode, Bin Report)
+  cancelSale: async (id, reason = '') => {
+    return requestWithFallback(`/sales/${encodeURIComponent(id)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
+    });
+  },
+  updateSalePaymentMode: async (id, paymentMode) => {
+    return requestWithFallback(`/sales/${encodeURIComponent(id)}/payment-mode`, {
+      method: 'PUT',
+      body: JSON.stringify({ payment_mode: paymentMode })
+    });
+  },
+  getCancelledSales: async () => {
+    return requestWithFallback('/reports/sales-bin', {});
+  },
+
   // Warranty Cards
   getWarrantyCards: async (search = '', statusFilter = 'all') => {
     return requestWithFallback(`/warranty?search=${encodeURIComponent(search)}&status=${statusFilter}`, {}, () => mockAPI.getWarrantyCards(search, statusFilter));

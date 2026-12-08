@@ -13,11 +13,33 @@ use App\Models\ActivityLog;
 use Illuminate\Http\Request;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
 
 class ReportController extends Controller
 {
+    private function ensureSaleCancelColumns()
+    {
+        static $checked = false;
+        if ($checked) return;
+        $checked = true;
+        try {
+            if (Schema::hasTable('sales') && !Schema::hasColumn('sales', 'is_cancelled')) {
+                Schema::table('sales', function (Blueprint $table) {
+                    $table->boolean('is_cancelled')->default(false)->after('is_credit_sale')->index();
+                    $table->timestamp('cancelled_at')->nullable()->after('is_cancelled');
+                    $table->unsignedBigInteger('cancelled_by')->nullable()->after('cancelled_at');
+                    $table->string('cancel_reason')->nullable()->after('cancelled_by');
+                });
+            }
+        } catch (\Exception $e) {
+            \Log::warning('Could not ensure sales cancel columns in ReportController: ' . $e->getMessage());
+        }
+    }
+
     public function dashboardOverview(Request $request)
     {
+        $this->ensureSaleCancelColumns();
         $user = $request->user();
         $today = Carbon::now()->toDateString();
         $month = Carbon::now()->format('Y-m');
@@ -25,8 +47,9 @@ class ReportController extends Controller
         $settings = \App\Models\Setting::first();
         $materialCostPercent = (double) ($settings->service_material_cost_percent ?? 30.00);
 
-        // Fetch sales excluding returns
-        $salesBaseQuery = Sale::whereNotIn('id', function($q){$q->select('original_sale_id')->from('sales_returns');});
+        // Fetch sales excluding cancelled bills and returns
+        $salesBaseQuery = Sale::where('is_cancelled', false)
+            ->whereNotIn('id', function($q){$q->select('original_sale_id')->from('sales_returns');});
 
         // Identify service billing sales (where notes contain Service & Repair delivery charges or linked to service_jobs)
         $serviceInvoicesTodayQuery = (clone $salesBaseQuery)
@@ -245,12 +268,13 @@ class ReportController extends Controller
 
     public function salesReport(Request $request)
     {
+        $this->ensureSaleCancelColumns();
         $request->validate([
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date',
         ]);
 
-        $query = Sale::with(['customer', 'items.watch']);
+        $query = Sale::where('is_cancelled', false)->with(['customer', 'items.watch']);
 
         if ($request->has('start_date') && !empty($request->start_date)) {
             $query->where('invoice_date', '>=', $request->start_date);
@@ -270,6 +294,17 @@ class ReportController extends Controller
         }
 
         return response()->json($sales);
+    }
+
+    public function cancelledSalesBin(Request $request)
+    {
+        $this->ensureSaleCancelColumns();
+        $cancelled = Sale::where('is_cancelled', true)
+            ->with(['customer', 'items.watch', 'cancelledBy:id,name'])
+            ->orderBy('cancelled_at', 'desc')
+            ->get();
+
+        return response()->json($cancelled);
     }
 
     public function stockValuation(Request $request)
@@ -293,10 +328,12 @@ class ReportController extends Controller
 
     public function gstReport(Request $request)
     {
+        $this->ensureSaleCancelColumns();
         $month = (int) ($request->month ?? now()->month);
         $year  = (int) ($request->year  ?? now()->year);
 
-        $sales = Sale::where('invoice_type', 'gst')
+        $sales = Sale::where('is_cancelled', false)
+            ->where('invoice_type', 'gst')
             ->whereMonth('invoice_date', $month)
             ->whereYear('invoice_date', $year)
             ->with(['items.watch.purchase', 'customer'])
@@ -375,12 +412,13 @@ class ReportController extends Controller
 
     public function profitReport(Request $request)
     {
+        $this->ensureSaleCancelColumns();
         $request->validate([
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date',
         ]);
 
-        $query = Sale::with(['customer', 'items.watch']);
+        $query = Sale::where('is_cancelled', false)->with(['customer', 'items.watch']);
 
         if ($request->has('start_date') && $request->start_date) {
             $query->where('invoice_date', '>=', $request->start_date);
@@ -447,6 +485,17 @@ class ReportController extends Controller
         });
 
         return response()->json($sales);
+    }
+
+    public function cancelledSalesBin(Request $request)
+    {
+        $this->ensureSaleCancelColumns();
+        $cancelled = Sale::where('is_cancelled', true)
+            ->with(['customer', 'items.watch', 'cancelledBy:id,name'])
+            ->orderBy('cancelled_at', 'desc')
+            ->get();
+
+        return response()->json($cancelled);
     }
 
     public function exchangeReport()

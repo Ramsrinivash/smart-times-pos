@@ -2,9 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Header from '../components/Layout/Header';
 import { useAuth } from '../context/AuthContext';
-import { Download, FileText, BarChart2, TrendingUp, RefreshCw, Users, Wrench, Truck, Eye, Printer } from 'lucide-react';
+import { Download, FileText, BarChart2, TrendingUp, RefreshCw, Users, Wrench, Truck, Eye, Printer, Trash2, Edit3 } from 'lucide-react';
 import { exportCSV, exportExcel } from '../utils/exportUtils';
 import PrintableInvoice from '../components/PrintableInvoice';
+import { alertService } from '../utils/alert';
+import Swal from 'sweetalert2';
 
 const Reports = () => {
   const { user } = useAuth();
@@ -24,6 +26,7 @@ const Reports = () => {
   const [serviceData, setServiceData] = useState([]);
   const [supplierDues, setSupplierDues] = useState([]);
   const [gstData, setGstData] = useState({ sales: [], purchases: [] });
+  const [cancelledSalesData, setCancelledSalesData] = useState([]);
   const [loading, setLoading] = useState(false);
   
   const [currentPage, setCurrentPage] = useState(1);
@@ -43,6 +46,58 @@ const Reports = () => {
       setSelectedInvoice(fullSale || sale);
     } catch (err) {
       setSelectedInvoice(sale);
+    }
+  };
+
+  const handleCancelSale = async (sale) => {
+    const result = await Swal.fire({
+      title: `Cancel Invoice ${sale.id}?`,
+      text: `This will move ${sale.id} (₹${Number(sale.net_amount || 0).toLocaleString('en-IN')}) to the Cancelled Bin, restore watch stock to In Stock, reverse dues/points, and exclude it from Sales & GST totals. Next bill will continue to the next serial number.`,
+      input: 'text',
+      inputPlaceholder: 'Reason for cancellation (e.g. Wrong watch / Wrong GST)',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Yes, Move to Bin',
+      cancelButtonText: 'Keep Bill',
+      background: 'var(--surface-color, #141419)',
+      color: 'var(--text-primary, #f3f4f6)',
+      confirmButtonColor: '#ef4444',
+    });
+    if (!result.isConfirmed) return;
+
+    try {
+      await api.cancelSale(sale.id, result.value || 'Cancelled by Admin');
+      alertService.success('Bill Cancelled', `Invoice ${sale.id} moved to Cancelled Bin and stock/totals updated.`);
+      loadReport('sales');
+    } catch (err) {
+      alertService.error('Cancel Failed', err.message || 'Could not cancel invoice.');
+    }
+  };
+
+  const handleEditPaymentMode = async (sale) => {
+    const result = await Swal.fire({
+      title: `Edit Payment Mode (${sale.id})`,
+      input: 'select',
+      inputOptions: {
+        cash: 'Cash',
+        upi: 'UPI',
+        card: 'Card',
+      },
+      inputValue: (sale.payment_mode || 'cash').toLowerCase(),
+      showCancelButton: true,
+      confirmButtonText: 'Update Mode',
+      background: 'var(--surface-color, #141419)',
+      color: 'var(--text-primary, #f3f4f6)',
+      confirmButtonColor: 'var(--primary-gold, #d4af37)',
+    });
+    if (!result.isConfirmed || !result.value) return;
+
+    try {
+      await api.updateSalePaymentMode(sale.id, result.value);
+      alertService.success('Updated', `Payment mode for ${sale.id} updated to ${result.value.toUpperCase()}.`);
+      loadReport('sales');
+    } catch (err) {
+      alertService.error('Update Failed', err.message || 'Could not update payment mode.');
     }
   };
 
@@ -96,6 +151,11 @@ const Reports = () => {
           setGstData(data || { sales: [], purchases: [] });
           break;
         }
+        case 'bin': {
+          const data = await api.getCancelledSales();
+          setCancelledSalesData(Array.isArray(data) ? data : []);
+          break;
+        }
         default: break;
       }
     } catch (err) {
@@ -143,6 +203,9 @@ const Reports = () => {
     ...(user.role !== 'sales' ? [
       { id: 'supplier_dues', label: 'Supplier Dues', icon: <Truck size={14} /> },
       { id: 'gst', label: 'GST Report', icon: <FileText size={14} /> },
+    ] : []),
+    ...(user.role === 'admin' ? [
+      { id: 'bin', label: 'Cancelled / Bin', icon: <Trash2 size={14} /> },
     ] : [])
   ];
 
@@ -258,14 +321,36 @@ const Reports = () => {
                       <td style={{ fontWeight: 700 }}>{fmt(s.net_amount)}</td>
                       <td style={{ textTransform: 'capitalize' }}>{s.payment_mode}</td>
                       <td style={{ textAlign: 'center' }}>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          style={{ padding: '0.25rem 0.65rem', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}
-                          onClick={() => handleViewInvoice(s)}
-                          title="View full generated bill invoice"
-                        >
-                          <Eye size={13} /> View Bill
-                        </button>
+                        <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center' }}>
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            style={{ padding: '0.25rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            onClick={() => handleViewInvoice(s)}
+                            title="View full generated bill invoice"
+                          >
+                            <Eye size={13} /> View Bill
+                          </button>
+                          {user.role === 'admin' && (
+                            <>
+                              <button
+                                className="btn btn-secondary btn-sm"
+                                style={{ padding: '0.25rem 0.5rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                onClick={() => handleEditPaymentMode(s)}
+                                title="Edit Payment Mode (Cash/UPI/Card)"
+                              >
+                                <Edit3 size={12} /> Mode
+                              </button>
+                              <button
+                                className="btn btn-danger btn-sm"
+                                style={{ padding: '0.25rem 0.5rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                onClick={() => handleCancelSale(s)}
+                                title="Cancel bill & move to Bin (restores stock)"
+                              >
+                                <Trash2 size={12} /> Bin
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )) : (
@@ -313,6 +398,64 @@ const Reports = () => {
             )}
             
 
+          </div>
+        )}
+
+        {/* ── CANCELLED / BIN REPORT (ADMIN ONLY) ── */}
+        {activeTab === 'bin' && !loading && user.role === 'admin' && (
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>Cancelled Invoices / Bin ({cancelledSalesData.length})</h3>
+                <p style={{ margin: '0.25rem 0 0', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                  Cancelled bills are excluded from Dashboard, Sales, Profit, and GST totals, while preserving continuous invoice serial numbers.
+                </p>
+              </div>
+            </div>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Invoice No</th>
+                    <th>Invoice Date</th>
+                    <th>Customer</th>
+                    <th>Type</th>
+                    <th>Net Amount</th>
+                    <th>Cancelled By / At</th>
+                    <th>Reason</th>
+                    <th style={{ textAlign: 'center' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cancelledSalesData.length > 0 ? cancelledSalesData.map(s => (
+                    <tr key={s.id}>
+                      <td style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--error)' }}>{s.id}</td>
+                      <td>{s.invoice_date}</td>
+                      <td>{s.customer?.name}<br /><small style={{ color: 'var(--text-secondary)' }}>{s.customer?.phone}</small></td>
+                      <td><span className={`badge badge-${s.invoice_type === 'gst' ? 'success' : 'info'}`}>{(s.invoice_type || 'non-gst').toUpperCase()}</span></td>
+                      <td style={{ fontWeight: 700, textDecoration: 'line-through', color: 'var(--text-secondary)' }}>{fmt(s.net_amount)}</td>
+                      <td style={{ fontSize: '0.8rem' }}>
+                        {s.cancelled_by?.name || s.cancelledBy?.name || 'Admin'}
+                        <br />
+                        <small style={{ color: 'var(--text-secondary)' }}>{s.cancelled_at ? String(s.cancelled_at).split('T')[0] : ''}</small>
+                      </td>
+                      <td style={{ fontSize: '0.82rem' }}>{s.cancel_reason || 'Cancelled by Admin'}</td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          style={{ padding: '0.25rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                          onClick={() => handleViewInvoice(s)}
+                        >
+                          <Eye size={13} /> View
+                        </button>
+                      </td>
+                    </tr>
+                  )) : (
+                    <tr><td colSpan="8" style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-secondary)' }}>No cancelled invoices in the bin.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 

@@ -11,13 +11,35 @@ use App\Models\ActivityLog;
 use App\Models\Setting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
 use Carbon\Carbon;
 
 class SalesController extends Controller
 {
+    private function ensureCancelColumnsExist()
+    {
+        static $checked = false;
+        if ($checked) return;
+        $checked = true;
+        try {
+            if (Schema::hasTable('sales') && !Schema::hasColumn('sales', 'is_cancelled')) {
+                Schema::table('sales', function (Blueprint $table) {
+                    $table->boolean('is_cancelled')->default(false)->after('is_credit_sale')->index();
+                    $table->timestamp('cancelled_at')->nullable()->after('is_cancelled');
+                    $table->unsignedBigInteger('cancelled_by')->nullable()->after('cancelled_at');
+                    $table->string('cancel_reason')->nullable()->after('cancelled_by');
+                });
+            }
+        } catch (\Exception $e) {
+            \Log::warning('Could not ensure sales cancel columns: ' . $e->getMessage());
+        }
+    }
+
     public function index(Request $request)
     {
-        $query = Sale::with(['customer', 'user', 'items.watch']);
+        $this->ensureCancelColumnsExist();
+        $query = Sale::with(['customer', 'user', 'items.watch'])->where('is_cancelled', false);
         
         if ($request->has('search')) {
             $search = $request->search;
@@ -309,6 +331,115 @@ class SalesController extends Controller
             return response()->json([
                 'message' => 'Debt settled successfully.',
                 'sale' => $sale->load(['customer'])
+            ]);
+        });
+    }
+
+    public function updatePaymentMode(Request $request, $id)
+    {
+        $this->ensureCancelColumnsExist();
+        $request->validate([
+            'payment_mode' => 'required|string|in:cash,upi,card'
+        ]);
+
+        $sale = Sale::findOrFail($id);
+        if ($sale->is_cancelled) {
+            return response()->json(['message' => 'Cannot edit a cancelled bill.'], 400);
+        }
+
+        $oldMode = $sale->payment_mode;
+        $sale->payment_mode = strtolower($request->payment_mode);
+        $sale->save();
+
+        ActivityLog::log(
+            $request->user()->id,
+            'UPDATE',
+            'Sales',
+            "Updated payment mode for invoice {$sale->id} from {$oldMode} to {$sale->payment_mode}"
+        );
+
+        return response()->json([
+            'message' => 'Payment mode updated successfully.',
+            'sale' => $sale->load(['customer', 'items.watch'])
+        ]);
+    }
+
+    public function cancelSale(Request $request, $id)
+    {
+        $this->ensureCancelColumnsExist();
+        $request->validate([
+            'reason' => 'nullable|string|max:255'
+        ]);
+
+        return DB::transaction(function () use ($request, $id) {
+            $sale = Sale::with(['items.watch', 'customer'])->findOrFail($id);
+            $user = $request->user();
+
+            if ($sale->is_cancelled) {
+                return response()->json(['message' => 'This invoice is already cancelled.'], 400);
+            }
+
+            $reason = trim((string) ($request->reason ?? ''));
+            if ($reason === '') {
+                $reason = 'Cancelled by Admin';
+            }
+
+            $sale->is_cancelled = true;
+            $sale->cancelled_at = Carbon::now();
+            $sale->cancelled_by = $user->id;
+            $sale->cancel_reason = $reason;
+            $sale->save();
+
+            // 1. Restore sold watches back to in_stock (skip internal SVC- service placeholders)
+            foreach ($sale->items as $item) {
+                if ($item->watch && !str_starts_with($item->watch->id, 'SVC-') && $item->watch->status === 'sold') {
+                    $item->watch->status = 'in_stock';
+                    $item->watch->save();
+                }
+            }
+
+            // 2. If this was a Service & Repair bill, revert linked ServiceJob(s) back to ready
+            \App\Models\ServiceJob::where('billing_invoice_id', $sale->id)->update([
+                'status' => 'ready',
+                'actual_delivery_date' => null,
+                'billing_invoice_id' => null,
+            ]);
+
+            // 3. Reverse customer dues & loyalty points
+            if ($sale->customer) {
+                $customer = $sale->customer;
+                if ($sale->is_credit_sale) {
+                    $customer->outstanding_dues = max(0, (double) $customer->outstanding_dues - (double) $sale->net_amount);
+                }
+
+                $earnedPoints = (int) LoyaltyLedger::where('reference_id', $sale->id)->sum('points_earned');
+                $redeemedPoints = (int) LoyaltyLedger::where('reference_id', $sale->id)->sum('points_redeemed');
+                $netPointsDelta = $redeemedPoints - $earnedPoints;
+                if ($netPointsDelta !== 0) {
+                    $customer->points_balance = max(0, (int) $customer->points_balance + $netPointsDelta);
+                    LoyaltyLedger::create([
+                        'customer_id' => $customer->id,
+                        'points_earned' => $redeemedPoints,
+                        'points_redeemed' => $earnedPoints,
+                        'transaction_type' => 'refund',
+                        'reference_id' => $sale->id,
+                        'remarks' => "Points reversed on cancelled invoice {$sale->id}",
+                    ]);
+                }
+
+                $customer->save();
+            }
+
+            ActivityLog::log(
+                $user->id,
+                'DELETE',
+                'Sales',
+                "Cancelled invoice {$sale->id} (₹" . number_format($sale->net_amount, 2) . ") — Reason: {$reason}"
+            );
+
+            return response()->json([
+                'message' => "Invoice {$sale->id} moved to Cancelled Bin and stock/accounts reversed.",
+                'sale' => $sale
             ]);
         });
     }

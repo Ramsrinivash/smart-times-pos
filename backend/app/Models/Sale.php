@@ -27,7 +27,16 @@ class Sale extends Model
         'net_amount',
         'payment_mode',
         'is_credit_sale',
-        'notes'
+        'notes',
+        'is_cancelled',
+        'cancelled_at',
+        'cancelled_by',
+        'cancel_reason'
+    ];
+
+    protected $casts = [
+        'is_credit_sale' => 'boolean',
+        'is_cancelled' => 'boolean',
     ];
 
     public function customer()
@@ -38,6 +47,11 @@ class Sale extends Model
     public function user()
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function cancelledBy()
+    {
+        return $this->belongsTo(User::class, 'cancelled_by');
     }
 
     public function items()
