@@ -14,6 +14,7 @@ class ServiceJob extends Model
 
     protected $fillable = [
         'id',
+        'job_card_number',
         'customer_id',
         'watch_id',
         'watch_details',

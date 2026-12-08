@@ -5,25 +5,55 @@ namespace App\Http\Controllers;
 use App\Models\ServiceJob;
 use App\Models\Customer;
 use App\Models\Sale;
+use App\Models\Setting;
 use App\Models\LoyaltyLedger;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
 use Carbon\Carbon;
 
 class ServiceController extends Controller
 {
+    private function ensureJobCardNumberColumn()
+    {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+
+        try {
+            if (Schema::hasTable('service_jobs') && !Schema::hasColumn('service_jobs', 'job_card_number')) {
+                Schema::table('service_jobs', function (Blueprint $table) {
+                    $table->string('job_card_number', 50)->nullable()->after('id')->index();
+                });
+                DB::table('service_jobs')->whereNull('job_card_number')->update([
+                    'job_card_number' => DB::raw('id')
+                ]);
+            }
+        } catch (\Exception $e) {
+            \Log::warning('Could not ensure service_jobs.job_card_number column: ' . $e->getMessage());
+        }
+    }
+
     public function index(Request $request)
     {
+        $this->ensureJobCardNumberColumn();
+
         $query = ServiceJob::with(['customer', 'watch']);
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
 
-        if ($request->has('search')) {
-            $search = $request->search;
+        if ($request->has('search') && trim($request->search) !== '') {
+            $search = trim($request->search);
             $query->where(function ($q) use ($search) {
                 $q->where('id', 'like', "%{$search}%")
+                  ->orWhere('job_card_number', 'like', "%{$search}%")
+                  ->orWhere('watch_id', 'like', "%{$search}%")
+                  ->orWhere('issue_reported', 'like', "%{$search}%")
                   ->orWhereHas('customer', function($cq) use ($search) {
                       $cq->where('name', 'like', "%{$search}%")
                         ->orWhere('phone', 'like', "%{$search}%");
@@ -31,49 +61,160 @@ class ServiceController extends Controller
             });
         }
 
-        return response()->json($query->latest()->get());
+        return response()->json(
+            $query->orderBy('created_at', 'desc')->orderBy('id', 'asc')->get()
+        );
     }
 
     public function store(Request $request)
     {
-        $request->validate([
-            'customer_id' => 'required|exists:customers,id',
-            'watch_id' => 'nullable|exists:watches,id',
-            'watch_details' => 'nullable|array',
-            'issue_reported' => 'required|string',
-            'drop_off_condition' => 'nullable|string',
-            'estimated_cost' => 'nullable|numeric|min:0',
-            'expected_delivery_date' => 'nullable|date',
-        ]);
+        $this->ensureJobCardNumberColumn();
+
+        $isBatch = $request->has('watches') && is_array($request->watches) && count($request->watches) > 0;
+
+        if ($isBatch) {
+            $request->validate([
+                'customer_id' => 'nullable|exists:customers,id',
+                'customer_phone' => 'required_without:customer_id|string',
+                'customer_name' => 'nullable|string',
+                'received_date' => 'nullable|date',
+                'watches' => 'required|array|min:1',
+                'watches.*.watch_id' => 'nullable|exists:watches,id',
+                'watches.*.watch_details' => 'nullable|array',
+                'watches.*.issue_reported' => 'required|string',
+                'watches.*.drop_off_condition' => 'nullable|string',
+                'watches.*.estimated_cost' => 'nullable|numeric|min:0',
+                'watches.*.expected_delivery_date' => 'nullable|date',
+            ]);
+        } else {
+            $request->validate([
+                'customer_id' => 'nullable|exists:customers,id',
+                'customer_phone' => 'required_without:customer_id|string',
+                'customer_name' => 'nullable|string',
+                'watch_id' => 'nullable|exists:watches,id',
+                'watch_details' => 'nullable|array',
+                'issue_reported' => 'required|string',
+                'drop_off_condition' => 'nullable|string',
+                'estimated_cost' => 'nullable|numeric|min:0',
+                'expected_delivery_date' => 'nullable|date',
+                'job_card_number' => 'nullable|string',
+            ]);
+        }
 
         $user = $request->user();
-        $now = Carbon::now();
-        $dateStr = $now->format('Ym');
 
-        $lastJob = ServiceJob::whereRaw('id REGEXP "^JC-[0-9]+$"')->orderByRaw('CAST(SUBSTRING(id, 4) AS UNSIGNED) DESC')->first();
-        $nextNum = 1;
-        if ($lastJob) {
-            $nextNum = ((int) substr($lastJob->id, 3)) + 1;
-        }
-        $jobCardId = "JC-" . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
+        return DB::transaction(function () use ($request, $user, $isBatch) {
+            $customerId = $request->customer_id;
+            if (!$customerId && $request->customer_phone) {
+                $customer = Customer::firstOrCreate(
+                    ['phone' => $request->customer_phone],
+                    ['name' => $request->customer_name ?: 'Walk-in Customer']
+                );
+                $customerId = $customer->id;
+            }
 
-        $job = ServiceJob::create([
-            'id' => $jobCardId,
-            'customer_id' => $request->customer_id,
-            'watch_id' => $request->watch_id,
-            'watch_details' => $request->watch_details,
-            'issue_reported' => $request->issue_reported,
-            'drop_off_condition' => $request->drop_off_condition,
-            'estimated_cost' => $request->estimated_cost,
-            'expected_delivery_date' => $request->expected_delivery_date,
-            'status' => 'received',
-            'created_by' => $user->id
-        ]);
+            $settings = Setting::first();
+            $prefix = trim($settings->job_card_prefix ?? 'JC');
+            if ($prefix === '') {
+                $prefix = 'JC';
+            }
 
-        return response()->json([
-            'message' => 'Job Card registered successfully',
-            'job' => $job->load(['customer', 'watch'])
-        ], 201);
+            // Use explicit shared job_card_number if provided for sequential multi-item calls, otherwise allocate a new one
+            $jobCardNo = $request->job_card_number;
+            if (!$jobCardNo) {
+                $existingRows = ServiceJob::where('id', 'like', $prefix . '-%')
+                    ->orWhere('job_card_number', 'like', $prefix . '-%')
+                    ->lockForUpdate()
+                    ->get(['id', 'job_card_number']);
+
+                $maxNum = 0;
+                $pattern = '/^' . preg_quote($prefix, '/') . '-(\d+)/';
+                foreach ($existingRows as $row) {
+                    foreach ([$row->job_card_number, $row->id] as $val) {
+                        if ($val && preg_match($pattern, $val, $matches)) {
+                            $num = (int) $matches[1];
+                            if ($num > $maxNum) {
+                                $maxNum = $num;
+                            }
+                        }
+                    }
+                }
+
+                $nextNum = $maxNum + 1;
+                do {
+                    $jobCardNo = $prefix . '-' . str_pad($nextNum, 4, '0', STR_PAD_LEFT);
+                    $exists = ServiceJob::where('job_card_number', $jobCardNo)
+                        ->orWhere('id', $jobCardNo)
+                        ->orWhere('id', 'like', $jobCardNo . '-%')
+                        ->exists();
+                    if ($exists) {
+                        $nextNum++;
+                    }
+                } while ($exists);
+            }
+
+            $watchItems = $isBatch ? $request->watches : [[
+                'watch_id' => $request->watch_id,
+                'watch_details' => $request->watch_details,
+                'issue_reported' => $request->issue_reported,
+                'drop_off_condition' => $request->drop_off_condition,
+                'estimated_cost' => $request->estimated_cost,
+                'expected_delivery_date' => $request->expected_delivery_date,
+            ]];
+
+            $totalWatches = count($watchItems);
+            $createdJobs = [];
+
+            foreach ($watchItems as $idx => $item) {
+                if ($totalWatches > 1) {
+                    $itemId = $jobCardNo . '-' . ($idx + 1);
+                } elseif ($request->job_card_number) {
+                    $existingInGroup = ServiceJob::where('job_card_number', $jobCardNo)->count();
+                    $itemId = $existingInGroup > 0 ? ($jobCardNo . '-' . ($existingInGroup + 1)) : $jobCardNo;
+                } else {
+                    $itemId = $jobCardNo;
+                }
+
+                // Collision safety check
+                $suffix = $idx + 1;
+                while (ServiceJob::where('id', $itemId)->exists()) {
+                    $suffix++;
+                    $itemId = $jobCardNo . '-' . $suffix;
+                }
+
+                $watchDetails = $item['watch_details'] ?? null;
+                if (empty($item['watch_id']) && !$watchDetails && (!empty($item['brand']) || !empty($item['model']))) {
+                    $watchDetails = [
+                        'brand' => $item['brand'] ?? 'Watch',
+                        'model' => $item['model'] ?? '',
+                        'gender' => $item['gender'] ?? 'Unisex',
+                    ];
+                }
+
+                $job = ServiceJob::create([
+                    'id' => $itemId,
+                    'job_card_number' => $jobCardNo,
+                    'customer_id' => $customerId,
+                    'watch_id' => $item['watch_id'] ?? null,
+                    'watch_details' => $watchDetails,
+                    'issue_reported' => $item['issue_reported'],
+                    'drop_off_condition' => $item['drop_off_condition'] ?? null,
+                    'estimated_cost' => $item['estimated_cost'] ?? null,
+                    'expected_delivery_date' => $item['expected_delivery_date'] ?? null,
+                    'status' => 'received',
+                    'created_by' => $user->id,
+                ]);
+
+                $createdJobs[] = $job->load(['customer', 'watch']);
+            }
+
+            return response()->json([
+                'message' => 'Job Card registered successfully',
+                'job_card_number' => $jobCardNo,
+                'job' => $createdJobs[0],
+                'jobs' => $createdJobs,
+            ], 201);
+        });
     }
 
     public function show($id)

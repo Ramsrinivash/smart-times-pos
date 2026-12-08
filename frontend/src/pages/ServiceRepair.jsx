@@ -32,10 +32,20 @@ const ServiceRepair = () => {
   const [deliveryPaymentMode, setDeliveryPaymentMode] = useState('cash');
   const [deliveryInvoiceType, setDeliveryInvoiceType] = useState('non-gst');
   const [isSubmittingDelivery, setIsSubmittingDelivery] = useState(false);
+  const [isSubmittingIntake, setIsSubmittingIntake] = useState(false);
 
-  const handleOpenJobCardModal = (job, allJobsList = jobs) => {
-    // Open exactly and only the selected Job Card to prevent confusing sister-job merging
-    setSelectedJobsForCard([job]);
+  const handleOpenJobCardModal = (jobOrList, allJobsList = jobs) => {
+    if (Array.isArray(jobOrList)) {
+      const sorted = [...jobOrList].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      setSelectedJobsForCard(sorted);
+      return;
+    }
+    const targetJcNo = jobOrList?.job_card_number || jobOrList?.id;
+    const safeList = Array.isArray(allJobsList) ? allJobsList : [];
+    const grouped = safeList
+      .filter(j => (j?.job_card_number || j?.id) === targetJcNo)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    setSelectedJobsForCard(grouped.length > 0 ? grouped : [jobOrList]);
   };
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -88,22 +98,55 @@ const ServiceRepair = () => {
     setWatchesToService(next);
   };
 
-  const filteredJobs = (Array.isArray(jobs) ? jobs : []).filter(job => {
-    if (!job) return false;
-    const custNameField = job.customer?.name?.toLowerCase() || '';
-    const custPhoneField = job.customer?.phone || '';
-    const watchId = job.watch_id?.toLowerCase() || '';
-    const extSerial = job.watch_details?.serial?.toLowerCase() || '';
-    const jobStatus = job.status || '';
-    const query = searchQuery.toLowerCase();
+  const jobGroups = React.useMemo(() => {
+    const safeList = Array.isArray(jobs) ? jobs : [];
+    const map = new Map();
+    safeList.forEach(job => {
+      if (!job) return;
+      const jcNo = job.job_card_number || job.id;
+      if (!map.has(jcNo)) {
+        map.set(jcNo, {
+          jobCardNo: jcNo,
+          customer: job.customer,
+          customer_id: job.customer_id,
+          created_at: job.created_at,
+          items: []
+        });
+      }
+      map.get(jcNo).items.push(job);
+    });
+    return Array.from(map.values()).map(g => ({
+      ...g,
+      items: g.items.sort((a, b) => String(a.id).localeCompare(String(b.id)))
+    }));
+  }, [jobs]);
 
-    const matchesQuery = custNameField.includes(query) || 
-                         custPhoneField.includes(query) || 
-                         watchId.includes(query) || 
-                         extSerial.includes(query) || 
-                         String(job.id || '').toLowerCase().includes(query);
-    const matchesStatus = !statusFilter || jobStatus === statusFilter;
-    const matchesHide = !hideDelivered || jobStatus !== 'delivered';
+  const filteredGroups = jobGroups.filter(group => {
+    const query = searchQuery.trim().toLowerCase();
+    const custNameField = group.customer?.name?.toLowerCase() || '';
+    const custPhoneField = group.customer?.phone || '';
+    const jcNoLower = String(group.jobCardNo || '').toLowerCase();
+
+    const matchesQuery = !query ||
+      jcNoLower.includes(query) ||
+      custNameField.includes(query) ||
+      custPhoneField.includes(query) ||
+      group.items.some(job => {
+        const watchId = job.watch_id?.toLowerCase() || '';
+        const extSerial = job.watch_details?.serial?.toLowerCase() || '';
+        const watchBrand = (job.watch?.brand || job.watch_details?.brand || '').toLowerCase();
+        const watchModel = (job.watch?.model || job.watch_details?.model || '').toLowerCase();
+        const issue = (job.issue_reported || '').toLowerCase();
+        return String(job.id || '').toLowerCase().includes(query) ||
+          watchId.includes(query) ||
+          extSerial.includes(query) ||
+          watchBrand.includes(query) ||
+          watchModel.includes(query) ||
+          issue.includes(query);
+      });
+
+    const matchesStatus = !statusFilter || group.items.some(j => j.status === statusFilter);
+    const matchesHide = !hideDelivered || group.items.some(j => j.status !== 'delivered');
 
     return matchesQuery && matchesStatus && matchesHide;
   });
@@ -111,8 +154,8 @@ const ServiceRepair = () => {
   // Calculate pagination
   const indexOfLastJob = currentPage * jobsPerPage;
   const indexOfFirstJob = indexOfLastJob - jobsPerPage;
-  const currentJobs = filteredJobs.slice(indexOfFirstJob, indexOfLastJob);
-  const totalPages = Math.ceil(filteredJobs.length / jobsPerPage);
+  const currentGroups = filteredGroups.slice(indexOfFirstJob, indexOfLastJob);
+  const totalPages = Math.ceil(filteredGroups.length / jobsPerPage);
 
   const handlePageChange = (pageNumber) => {
     setCurrentPage(pageNumber);
@@ -220,6 +263,8 @@ const ServiceRepair = () => {
   };
 
   const confirmSubmitIntake = async () => {
+    if (isSubmittingIntake) return;
+    setIsSubmittingIntake(true);
     try {
       let finalCustomerId = selectedCustomerId;
       if (!finalCustomerId) {
@@ -228,32 +273,42 @@ const ServiceRepair = () => {
         finalCustomerId = newCust.customer ? newCust.customer.id : newCust.id;
       }
 
-      const createdJobs = [];
-      for (const w of watchesToService) {
-        const payload = {
-          customer_id: finalCustomerId,
+      // Submit all watches from this intake together under a single shared Job Card Number
+      const batchPayload = {
+        customer_id: finalCustomerId,
+        received_date: receivedDate,
+        watches: watchesToService.map(w => ({
           watch_id: w.isExternal ? null : w.selectedWatchId,
-          watch_details: w.isExternal ? { brand: w.externalBrand, model: w.externalModel, gender: w.externalGender || 'Unisex' } : null,
+          watch_details: w.isExternal
+            ? { brand: w.externalBrand, model: w.externalModel, gender: w.externalGender || 'Unisex' }
+            : null,
           issue_reported: w.issue,
           drop_off_condition: w.condition,
           estimated_cost: w.estimate || null,
-          expected_delivery_date: w.dueDate || null,
-          received_date: receivedDate
-        };
+          expected_delivery_date: w.dueDate || null
+        }))
+      };
 
-        const result = await api.addServiceJob(payload);
-        createdJobs.push(result.job || result);
-      }
+      const result = await api.addServiceJob(batchPayload);
+      const createdJobs = result.jobs && result.jobs.length > 0
+        ? result.jobs
+        : [result.job || result];
+      const jcDisplay = result.job_card_number || createdJobs[0]?.job_card_number || createdJobs[0]?.id;
 
-      alertService.success('Job Registered!', `Successfully registered ${createdJobs.length} watch repair service job card(s).`);
+      alertService.success(
+        'Job Registered!',
+        `Job Card ${jcDisplay} registered with ${createdJobs.length} watch${createdJobs.length > 1 ? 'es' : ''}.`
+      );
       
       setShowPreviewModal(false);
 
-      // Auto open printable job card modal for the first created job
+      // Refresh jobs and immediately open the single printable Job Card showing ALL watches in this intake
       const freshJobs = await api.getServiceJobs();
       setJobs(freshJobs);
-      const matched = freshJobs.find(j => j.id === createdJobs[0].id);
-      handleOpenJobCardModal(matched || createdJobs[0]);
+      const createdGroup = (Array.isArray(freshJobs) ? freshJobs : []).filter(
+        j => (j.job_card_number || j.id) === jcDisplay
+      );
+      handleOpenJobCardModal(createdGroup.length > 0 ? createdGroup : createdJobs, freshJobs);
 
       // Reset form
       setCustName('');
@@ -272,9 +327,10 @@ const ServiceRepair = () => {
           dueDate: ''
         }
       ]);
-      loadData();
     } catch (err) {
       alertService.error('Error', err.message || 'Failed to create job card.');
+    } finally {
+      setIsSubmittingIntake(false);
     }
   };
 
@@ -685,61 +741,142 @@ const ServiceRepair = () => {
             </div>
             
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              {currentJobs.length > 0 ? (
-                currentJobs.map(job => (
-                  <div key={job.id} style={{ background: 'var(--surface-card)', border: '1px solid var(--border-color)', padding: '1.25rem', borderRadius: 'var(--radius-md)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
-                      <span style={{ fontWeight: 700, fontFamily: 'monospace' }}>JC: {job.id}</span>
-                      <span className={`badge badge-${
-                        job.status === 'received' ? 'danger' :
-                        job.status === 'in_repair' ? 'warning' :
-                        job.status === 'ready' ? 'success' : 'info'
-                      }`}>
-                        {job.status.replace('_', ' ')}
-                      </span>
-                    </div>
+              {currentGroups.length > 0 ? (
+                currentGroups.map(group => {
+                  const isMulti = group.items.length > 1;
+                  const allDelivered = group.items.every(j => j.status === 'delivered');
+                  const readyCount = group.items.filter(j => j.status === 'ready').length;
 
-                    <p style={{ fontSize: '0.9rem', margin: '0.2rem 0' }}>Customer: <strong>{job.customer?.name}</strong> ({job.customer?.phone})</p>
-                    <p style={{ fontSize: '0.9rem', margin: '0.2rem 0' }}>
-                      Watch: <strong>
-                        {job.watch_id ? `${job.watch?.brand} ${job.watch?.model}` : `${job.watch_details?.brand} ${job.watch_details?.model}`}
-                      </strong>
-                    </p>
-                    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', margin: '0.4rem 0' }}>Issue: "{job.issue_reported}"</p>
-                    <p style={{ fontSize: '0.85rem', margin: '0.2rem 0' }}>
-                      Due Date: <strong style={{ color: job.status !== 'delivered' && job.expected_delivery_date && job.expected_delivery_date < todayStr ? 'var(--error)' : 'inherit' }}>
-                        {job.expected_delivery_date || 'N/A'}
-                      </strong>
-                      {job.expected_delivery_date && job.expected_delivery_date < todayStr && job.status !== 'delivered' && (
-                        <span className="badge badge-danger" style={{ marginLeft: '0.5rem', fontSize: '0.65rem', padding: '0.1rem 0.3rem' }}>OVERDUE</span>
-                      )}
-                    </p>
-                    
-                    {job.estimated_cost && <p style={{ fontSize: '0.85rem', color: 'var(--primary-gold)', margin: '0.2rem 0' }}>Estimate: ₹{Number(job.estimated_cost).toLocaleString()}</p>}
-                    
-                    {/* Status modifications */}
-                    <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', borderTop: '1px solid var(--border-color)', paddingTop: '0.75rem', flexWrap: 'wrap' }}>
-                      {(job.status === 'received' || job.status === 'in_repair') && (
-                        <button onClick={() => handleUpdateStatus(job.id, 'ready')} className="btn btn-secondary btn-sm" style={{ borderColor: 'var(--success)', color: 'var(--success)' }}>
-                          Mark Ready
-                        </button>
-                      )}
-                      {job.status === 'ready' && (
-                        <button onClick={() => handleUpdateStatus(job.id, 'delivered')} className="btn btn-primary btn-sm">
-                          Deliver & Cash-In
-                        </button>
-                      )}
-                      
-                      <button 
-                        onClick={() => handleOpenJobCardModal(job)} 
-                        className="btn btn-secondary btn-sm"
-                        style={{ border: '1px solid var(--border-color)', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
-                      >
-                        <Printer size={12} /> Job Card
-                      </button>
+                  return (
+                    <div key={group.jobCardNo} data-testid={`service-card-${group.jobCardNo}`} style={{ background: 'var(--surface-card)', border: '1px solid var(--border-color)', padding: '1.25rem', borderRadius: 'var(--radius-md)' }}>
+                      {/* Job Card Header */}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 700, fontFamily: 'monospace', fontSize: '0.98rem', color: 'var(--primary-gold)' }}>
+                            JC: {group.jobCardNo}
+                          </span>
+                          {isMulti && (
+                            <span style={{ fontSize: '0.72rem', fontWeight: 700, padding: '0.15rem 0.5rem', borderRadius: '999px', background: 'rgba(212, 175, 55, 0.15)', color: 'var(--primary-gold)', border: '1px solid rgba(212, 175, 55, 0.35)' }}>
+                              {group.items.length} Watches
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          {isMulti && readyCount > 0 && !allDelivered && (
+                            <span className="badge badge-success" style={{ fontSize: '0.7rem' }}>
+                              {readyCount}/{group.items.length} Ready
+                            </span>
+                          )}
+                          <button 
+                            onClick={() => handleOpenJobCardModal(group.items, safeJobs)} 
+                            className="btn btn-secondary btn-sm"
+                            style={{ border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '0.25rem' }}
+                          >
+                            <Printer size={12} /> Job Card{isMulti ? ` (${group.items.length})` : ''}
+                          </button>
+                        </div>
+                      </div>
+
+                      <p style={{ fontSize: '0.9rem', margin: '0 0 0.75rem 0' }}>
+                        Customer: <strong>{group.customer?.name}</strong> ({group.customer?.phone})
+                      </p>
+
+                      {/* Individual Watches inside this Job Card */}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+                        {group.items.map((job, idx) => {
+                          const watchName = job.watch_id
+                            ? `${job.watch?.brand || ''} ${job.watch?.model || ''}`.trim()
+                            : `${job.watch_details?.brand || ''} ${job.watch_details?.model || ''}`.trim();
+
+                          return (
+                            <div
+                              key={job.id}
+                              data-testid={`service-item-${job.id}`}
+                              style={{
+                                padding: isMulti ? '0.85rem' : '0.65rem 0 0 0',
+                                borderRadius: isMulti ? 'var(--radius-sm)' : 0,
+                                border: isMulti ? '1px solid var(--border-color)' : 'none',
+                                borderTop: !isMulti ? '1px dashed var(--border-color)' : undefined,
+                                background: isMulti ? 'var(--surface-color)' : 'transparent',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'flex-start',
+                                gap: '0.75rem',
+                                flexWrap: 'wrap'
+                              }}
+                            >
+                              <div style={{ flex: 1, minWidth: '210px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.25rem' }}>
+                                  {isMulti && (
+                                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--primary-gold)', fontFamily: 'monospace' }}>
+                                      #{idx + 1}
+                                    </span>
+                                  )}
+                                  <strong style={{ fontSize: '0.92rem' }}>{watchName || 'Watch'}</strong>
+                                  <span className={`badge badge-${
+                                    job.status === 'received' ? 'danger' :
+                                    job.status === 'in_repair' ? 'warning' :
+                                    job.status === 'ready' ? 'success' : 'info'
+                                  }`} style={{ fontSize: '0.7rem' }}>
+                                    {job.status.replace('_', ' ')}
+                                  </span>
+                                </div>
+
+                                <p style={{ fontSize: '0.83rem', color: 'var(--text-secondary)', margin: '0.15rem 0' }}>
+                                  Issue: "{job.issue_reported}"
+                                </p>
+
+                                <div style={{ display: 'flex', gap: '0.9rem', flexWrap: 'wrap', fontSize: '0.8rem', marginTop: '0.2rem' }}>
+                                  <span>
+                                    Due Date:{' '}
+                                    <strong style={{ color: job.status !== 'delivered' && job.expected_delivery_date && job.expected_delivery_date < todayStr ? 'var(--error)' : 'inherit' }}>
+                                      {job.expected_delivery_date || 'N/A'}
+                                    </strong>
+                                    {job.expected_delivery_date && job.expected_delivery_date < todayStr && job.status !== 'delivered' && (
+                                      <span className="badge badge-danger" style={{ marginLeft: '0.4rem', fontSize: '0.62rem', padding: '0.08rem 0.28rem' }}>OVERDUE</span>
+                                    )}
+                                  </span>
+                                  {job.estimated_cost && (
+                                    <span style={{ color: 'var(--primary-gold)', fontWeight: 600 }}>
+                                      Estimate: ₹{Number(job.estimated_cost).toLocaleString('en-IN')}
+                                    </span>
+                                  )}
+                                  {job.billing_invoice_id && (
+                                    <span style={{ color: 'var(--success)', fontWeight: 600 }}>
+                                      Bill: {job.billing_invoice_id}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Per-Watch Action Button */}
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', alignSelf: 'center' }}>
+                                {(job.status === 'received' || job.status === 'in_repair') && (
+                                  <button
+                                    onClick={() => handleUpdateStatus(job.id, 'ready')}
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ borderColor: 'var(--success)', color: 'var(--success)', whiteSpace: 'nowrap' }}
+                                  >
+                                    Mark Ready
+                                  </button>
+                                )}
+                                {job.status === 'ready' && (
+                                  <button
+                                    onClick={() => handleUpdateStatus(job.id, 'delivered')}
+                                    className="btn btn-primary btn-sm"
+                                    style={{ whiteSpace: 'nowrap' }}
+                                  >
+                                    Deliver & Cash-In
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
                   No service jobs found matching your criteria.
@@ -751,7 +888,7 @@ const ServiceRepair = () => {
             {totalPages > 1 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.5rem', paddingTop: '1rem', borderTop: '1px solid var(--border-color)' }}>
                 <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                  Showing {indexOfFirstJob + 1} to {Math.min(indexOfLastJob, filteredJobs.length)} of {filteredJobs.length} jobs
+                  Showing {indexOfFirstJob + 1} to {Math.min(indexOfLastJob, filteredGroups.length)} of {filteredGroups.length} job cards
                 </span>
                 <div style={{ display: 'flex', gap: '0.25rem' }}>
                   <button 
@@ -826,7 +963,7 @@ const ServiceRepair = () => {
                   <div style={{ textAlign: 'right' }}>
                     <h3 style={{ margin: 0, textTransform: 'uppercase', color: '#333', fontSize: '1.2rem' }}>Service Job Card</h3>
                     <p style={{ margin: '0.1rem 0', fontWeight: 700, fontSize: '0.85rem' }}>
-                      JC #: {selectedJobsForCard.map(j => j.id).join(', ')}
+                      JC #: {[...new Set(selectedJobsForCard.map(j => j.job_card_number || j.id))].join(', ')}
                     </p>
                     <p style={{ margin: 0, fontSize: '0.8rem' }}>Date: {selectedJobsForCard[0]?.created_at ? selectedJobsForCard[0].created_at.split('T')[0].split(' ')[0] : new Date().toISOString().split('T')[0]}</p>
                   </div>
@@ -906,13 +1043,13 @@ const ServiceRepair = () => {
                     const custObj = selectedJobsForCard[0]?.customer;
                     const rawCustPhone = (custObj?.phone || '').replace(/\D/g, '').replace(/^91(\d{10})$/, '$1');
                     const phoneFormatted = rawCustPhone.length === 10 ? `91${rawCustPhone}` : rawCustPhone;
-                    const jcIds = selectedJobsForCard.map(j => j.id).join(', ');
-                    const watchesSummary = selectedJobsForCard.map(j => {
+                    const jcIds = [...new Set(selectedJobsForCard.map(j => j.job_card_number || j.id))].join(', ');
+                    const watchesSummary = selectedJobsForCard.map((j, idx) => {
                       const name = j.watch_id 
                         ? `${j.watch?.brand || 'Watch'} ${j.watch?.model || ''}`.trim() 
                         : `${j.watch_details?.brand || 'External Watch'} ${j.watch_details?.model || ''}`.trim();
                       const est = j.estimated_cost ? ` (Est: ₹${Number(j.estimated_cost).toLocaleString('en-IN')})` : '';
-                      return `• *${j.id}*: ${name} — "${j.issue_reported}"${est}`;
+                      return `• *#${idx + 1} (${j.id})*: ${name} — "${j.issue_reported}"${est}`;
                     }).join('\n');
                     const jcDate = selectedJobsForCard[0]?.created_at ? selectedJobsForCard[0].created_at.split('T')[0].split(' ')[0] : new Date().toISOString().split('T')[0];
                     const dueDate = selectedJobsForCard[0]?.expected_delivery_date || 'Informed via phone';
@@ -939,7 +1076,7 @@ const ServiceRepair = () => {
 
                 <div style={{ display: 'flex', gap: '0.75rem' }}>
                   <button onClick={handlePrint} className="btn btn-primary" style={{ padding: '0.5rem 1.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-                    <Printer size={16} /> Print Job Card ({selectedJobsForCard.length} Watch)
+                    <Printer size={16} /> Print Job Card ({selectedJobsForCard.length} {selectedJobsForCard.length === 1 ? 'Watch' : 'Watches'})
                   </button>
                   <button onClick={() => setSelectedJobsForCard(null)} className="btn btn-secondary">
                     Close
@@ -1008,6 +1145,7 @@ const ServiceRepair = () => {
               <div style={{ display: 'flex', gap: '1rem', marginTop: '2rem' }}>
                 <button 
                   onClick={() => setShowPreviewModal(false)} 
+                  disabled={isSubmittingIntake}
                   className="btn btn-secondary" 
                   style={{ flex: 1, padding: '0.8rem' }}
                 >
@@ -1015,10 +1153,11 @@ const ServiceRepair = () => {
                 </button>
                 <button 
                   onClick={confirmSubmitIntake} 
+                  disabled={isSubmittingIntake}
                   className="btn btn-primary" 
                   style={{ flex: 1, padding: '0.8rem', fontWeight: 'bold' }}
                 >
-                  Confirm & Create Job Card
+                  {isSubmittingIntake ? 'Creating Job Card...' : 'Confirm & Create Job Card'}
                 </button>
               </div>
             </div>

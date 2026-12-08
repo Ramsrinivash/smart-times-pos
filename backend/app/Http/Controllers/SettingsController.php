@@ -336,6 +336,16 @@ class SettingsController extends Controller
                     // Ignored if syntax unsupported
                 }
             }
+
+            // Ensure service_jobs.job_card_number exists for grouping multi-watch intakes
+            if (\Illuminate\Support\Facades\Schema::hasTable('service_jobs') && !\Illuminate\Support\Facades\Schema::hasColumn('service_jobs', 'job_card_number')) {
+                \Illuminate\Support\Facades\Schema::table('service_jobs', function (\Illuminate\Database\Schema\Blueprint $table) {
+                    $table->string('job_card_number', 50)->nullable()->after('id')->index();
+                });
+                \DB::table('service_jobs')->whereNull('job_card_number')->update([
+                    'job_card_number' => \DB::raw('id')
+                ]);
+            }
         } catch (\Exception $e) {
             \Log::warning('Could not ensure settings columns: ' . $e->getMessage());
         }

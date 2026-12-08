@@ -1143,8 +1143,10 @@ export const mockAPI = {
       jobs = jobs.filter(j => {
         const customer = db.customers.find(c => c.id === j.customer_id);
         return j.id.toLowerCase().includes(lower) ||
+          (j.job_card_number && j.job_card_number.toLowerCase().includes(lower)) ||
           customer?.name.toLowerCase().includes(lower) ||
           customer?.phone.includes(lower) ||
+          (j.issue_reported && j.issue_reported.toLowerCase().includes(lower)) ||
           (j.watch_id && j.watch_id.toLowerCase().includes(lower));
       });
     }
@@ -1171,36 +1173,69 @@ export const mockAPI = {
         }
       }
 
-      return { ...j, customer, watch, user, in_warranty: inWarranty };
-    }).sort((a, b) => b.id.localeCompare(a.id));
+      return { ...j, job_card_number: j.job_card_number || j.id, customer, watch, user, in_warranty: inWarranty };
+    }).sort((a, b) => {
+      const jcCompare = (b.job_card_number || b.id).localeCompare(a.job_card_number || a.id);
+      if (jcCompare !== 0) return jcCompare;
+      return a.id.localeCompare(b.id);
+    });
   },
 
   addServiceJob: (data, userId = 3) => {
     const db = loadDB();
-    const jobCardId = 'JC-' + String(db.service_jobs.length + 1).padStart(4, '0');
+    const prefix = (db.settings?.job_card_prefix || 'JC').trim() || 'JC';
+    const pattern = new RegExp(`^${prefix}-(\\d+)`);
+    let maxNum = 0;
+    db.service_jobs.forEach(j => {
+      [j.job_card_number, j.id].forEach(val => {
+        const m = val && String(val).match(pattern);
+        if (m) {
+          const n = parseInt(m[1], 10);
+          if (n > maxNum) maxNum = n;
+        }
+      });
+    });
 
-    const newJob = {
-      id: jobCardId,
-      customer_id: Number(data.customer_id),
-      watch_id: data.watch_id || null,
-      watch_details: data.watch_details || null,
-      issue_reported: data.issue_reported,
-      drop_off_condition: data.drop_off_condition || '',
-      estimated_cost: Number(data.estimated_cost || 0),
-      actual_cost: null,
-      expected_delivery_date: data.expected_delivery_date || null,
-      actual_delivery_date: null,
-      status: 'received',
-      terms_accepted: true,
-      billing_invoice_id: null,
-      created_by: userId,
-      in_warranty: false
-    };
+    const jobCardNo = data.job_card_number || `${prefix}-${String(maxNum + 1).padStart(4, '0')}`;
+    const watchItems = Array.isArray(data.watches) && data.watches.length > 0 ? data.watches : [data];
+    const totalWatches = watchItems.length;
+    const customer = db.customers.find(c => c.id === Number(data.customer_id));
+    const created = [];
 
-    db.service_jobs.push(newJob);
-    logActivity(db, userId, 'CREATE', 'Service', `Job Card ${jobCardId} created`);
+    watchItems.forEach((item, idx) => {
+      const itemId = totalWatches > 1 ? `${jobCardNo}-${idx + 1}` : jobCardNo;
+      const watch = item.watch_id ? db.watches.find(w => w.id === item.watch_id) : null;
+      const newJob = {
+        id: itemId,
+        job_card_number: jobCardNo,
+        customer_id: Number(data.customer_id),
+        watch_id: item.watch_id || null,
+        watch_details: item.watch_details || null,
+        issue_reported: item.issue_reported,
+        drop_off_condition: item.drop_off_condition || '',
+        estimated_cost: item.estimated_cost ? Number(item.estimated_cost) : null,
+        actual_cost: null,
+        expected_delivery_date: item.expected_delivery_date || null,
+        actual_delivery_date: null,
+        status: 'received',
+        terms_accepted: true,
+        billing_invoice_id: null,
+        created_by: userId,
+        created_at: new Date().toISOString(),
+        in_warranty: false
+      };
+      db.service_jobs.push(newJob);
+      created.push({ ...newJob, customer, watch });
+    });
+
+    logActivity(db, userId, 'CREATE', 'Service', `Job Card ${jobCardNo} created (${created.length} watch(es))`);
     saveDB(db);
-    return newJob;
+    return {
+      id: created[0].id,
+      job_card_number: jobCardNo,
+      job: created[0],
+      jobs: created
+    };
   },
 
   updateServiceJobStatus: (id, status, actualCost = null, userId = 3) => {
