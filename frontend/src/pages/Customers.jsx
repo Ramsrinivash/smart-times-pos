@@ -425,8 +425,8 @@ const Customers = () => {
                 {/* Structured Address */}
                 <div className="form-row">
                   <div className="form-group">
-                    <label className="form-label">Address Line 1 *</label>
-                    <input type="text" className="form-control" placeholder="Door No / Street Name" value={address1} onChange={e => setAddress1(e.target.value)} required />
+                    <label className="form-label">Address Line 1</label>
+                    <input type="text" className="form-control" placeholder="Door No / Street Name" value={address1} onChange={e => setAddress1(e.target.value)} />
                   </div>
                   <div className="form-group">
                     <label className="form-label">Address Line 2</label>
@@ -436,14 +436,13 @@ const Customers = () => {
                 
                 <div className="form-row">
                   <div className="form-group">
-                    <label className="form-label">Pincode *</label>
+                    <label className="form-label">Pincode</label>
                     <input 
                       type="text" 
                       className="form-control" 
                       placeholder="6-digit Pincode" 
                       value={pincode} 
                       onChange={e => handlePincodeChange(e.target.value)} 
-                      required 
                     />
                     {pincodeLoading && <span style={{ fontSize: '0.75rem', color: 'var(--primary-gold)' }}>Auto-fetching state/district...</span>}
                   </div>
@@ -455,12 +454,12 @@ const Customers = () => {
 
                 <div className="form-row">
                   <div className="form-group">
-                    <label className="form-label">District *</label>
-                    <input type="text" className="form-control" placeholder="District" value={district} onChange={e => setDistrict(e.target.value)} required />
+                    <label className="form-label">District</label>
+                    <input type="text" className="form-control" placeholder="District" value={district} onChange={e => setDistrict(e.target.value)} />
                   </div>
                   <div className="form-group">
-                    <label className="form-label">State *</label>
-                    <input type="text" className="form-control" placeholder="State" value={stateName} onChange={e => setStateName(e.target.value)} required />
+                    <label className="form-label">State</label>
+                    <input type="text" className="form-control" placeholder="State" value={stateName} onChange={e => setStateName(e.target.value)} />
                   </div>
                 </div>
                 <div className="form-row">
