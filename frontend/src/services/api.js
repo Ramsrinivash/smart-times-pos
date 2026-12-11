@@ -204,8 +204,9 @@ export const api = {
   },
 
   // Services
-  getServiceJobs: async (search = '', status = '') => {
-    return requestWithFallback(`/services?search=${encodeURIComponent(search)}&status=${status}`, {}, () => mockAPI.getServiceJobs(search, status));
+  getServiceJobs: async (search = '', status = '', bin = false) => {
+    const binParam = bin ? '&bin=1' : '';
+    return requestWithFallback(`/services?search=${encodeURIComponent(search)}&status=${status}${binParam}`, {}, () => mockAPI.getServiceJobs(search, status));
   },
   addServiceJob: async (data) => {
     return requestWithFallback('/services', { method: 'POST', body: JSON.stringify(data) }, () => mockAPI.addServiceJob(data));
@@ -216,8 +217,14 @@ export const api = {
   deleteServiceJob: async (id) => {
     return requestWithFallback(`/services/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
+  restoreServiceJob: async (id) => {
+    return requestWithFallback(`/services/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+  },
   deleteServiceJobCard: async (jobCardNo) => {
     return requestWithFallback(`/services/card/${encodeURIComponent(jobCardNo)}`, { method: 'DELETE' });
+  },
+  restoreServiceJobCard: async (jobCardNo) => {
+    return requestWithFallback(`/services/card/${encodeURIComponent(jobCardNo)}/restore`, { method: 'POST' });
   },
   updateServiceJobStatus: async (id, status, actualCost = null) => {
     return requestWithFallback(`/services/${id}/status`, { method: 'PUT', body: JSON.stringify({ status, actual_cost: actualCost }) }, () => mockAPI.updateServiceJobStatus(id, status, actualCost));
@@ -265,11 +272,16 @@ export const api = {
     return requestWithFallback('/returns', { method: 'POST', body: JSON.stringify(data) }, () => mockAPI.addSalesReturn(data));
   },
 
-  // Sales Admin Actions (Cancel / Move to Bin, Edit Payment Mode, Bin Report)
+  // Sales Admin Actions (Cancel / Move to Bin, Restore, Edit Payment Mode, Bin Report)
   cancelSale: async (id, reason = '') => {
     return requestWithFallback(`/sales/${encodeURIComponent(id)}/cancel`, {
       method: 'POST',
       body: JSON.stringify({ reason })
+    });
+  },
+  restoreSale: async (id) => {
+    return requestWithFallback(`/sales/${encodeURIComponent(id)}/restore`, {
+      method: 'POST'
     });
   },
   updateSalePaymentMode: async (id, paymentMode) => {

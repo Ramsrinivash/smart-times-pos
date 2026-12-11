@@ -33,6 +33,13 @@ class ServiceController extends Controller
                     'job_card_number' => DB::raw('id')
                 ]);
             }
+            if (Schema::hasTable('service_jobs') && !Schema::hasColumn('service_jobs', 'is_deleted')) {
+                Schema::table('service_jobs', function (Blueprint $table) {
+                    $table->boolean('is_deleted')->default(false)->after('billing_invoice_id')->index();
+                    $table->timestamp('deleted_at')->nullable()->after('is_deleted');
+                    $table->unsignedBigInteger('deleted_by')->nullable()->after('deleted_at');
+                });
+            }
         } catch (\Exception $e) {
             \Log::warning('Could not ensure service_jobs.job_card_number column: ' . $e->getMessage());
         }
@@ -42,7 +49,8 @@ class ServiceController extends Controller
     {
         $this->ensureJobCardNumberColumn();
 
-        $query = ServiceJob::with(['customer', 'watch']);
+        $query = ServiceJob::with(['customer', 'watch'])
+            ->where('is_deleted', $request->boolean('bin'));
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
@@ -277,25 +285,30 @@ class ServiceController extends Controller
         }
 
         $jcNo = $job->job_card_number ?: $job->id;
-        $job->delete();
+        $job->is_deleted = true;
+        $job->deleted_at = Carbon::now();
+        $job->deleted_by = $request->user()->id;
+        $job->save();
 
         ActivityLog::log(
             $request->user()->id,
             'DELETE',
             'Service',
-            "Deleted watch item {$id} from Job Card {$jcNo}"
+            "Moved watch item {$id} from Job Card {$jcNo} to Bin"
         );
 
         return response()->json([
-            'message' => "Watch item {$id} deleted successfully."
+            'message' => "Watch item {$id} moved to Bin."
         ]);
     }
 
     public function destroyCard(Request $request, $jobCardNo)
     {
         $this->ensureJobCardNumberColumn();
-        $jobs = ServiceJob::where('job_card_number', $jobCardNo)
-            ->orWhere('id', $jobCardNo)
+        $jobs = ServiceJob::where(function ($q) use ($jobCardNo) {
+                $q->where('job_card_number', $jobCardNo)->orWhere('id', $jobCardNo);
+            })
+            ->where('is_deleted', false)
             ->get();
 
         if ($jobs->isEmpty()) {
@@ -311,19 +324,80 @@ class ServiceController extends Controller
         }
 
         DB::transaction(function () use ($jobs, $request, $jobCardNo) {
+            $now = Carbon::now();
+            $userId = $request->user()->id;
             foreach ($jobs as $j) {
-                $j->delete();
+                $j->is_deleted = true;
+                $j->deleted_at = $now;
+                $j->deleted_by = $userId;
+                $j->save();
             }
             ActivityLog::log(
-                $request->user()->id,
+                $userId,
                 'DELETE',
                 'Service',
-                "Deleted entire Job Card {$jobCardNo} ({$jobs->count()} watch(es))"
+                "Moved Job Card {$jobCardNo} ({$jobs->count()} watch(es)) to Bin"
             );
         });
 
         return response()->json([
-            'message' => "Job Card {$jobCardNo} deleted successfully."
+            'message' => "Job Card {$jobCardNo} moved to Bin."
+        ]);
+    }
+
+    public function restore(Request $request, $id)
+    {
+        $this->ensureJobCardNumberColumn();
+        $job = ServiceJob::findOrFail($id);
+
+        $job->is_deleted = false;
+        $job->deleted_at = null;
+        $job->deleted_by = null;
+        $job->save();
+
+        ActivityLog::log(
+            $request->user()->id,
+            'UPDATE',
+            'Service',
+            "Restored watch item {$id} from Bin"
+        );
+
+        return response()->json([
+            'message' => "Watch item {$id} restored.",
+            'job' => $job->load(['customer', 'watch'])
+        ]);
+    }
+
+    public function restoreCard(Request $request, $jobCardNo)
+    {
+        $this->ensureJobCardNumberColumn();
+        $jobs = ServiceJob::where(function ($q) use ($jobCardNo) {
+                $q->where('job_card_number', $jobCardNo)->orWhere('id', $jobCardNo);
+            })
+            ->where('is_deleted', true)
+            ->get();
+
+        if ($jobs->isEmpty()) {
+            return response()->json(['message' => 'Deleted Job Card not found in Bin.'], 404);
+        }
+
+        DB::transaction(function () use ($jobs, $request, $jobCardNo) {
+            foreach ($jobs as $j) {
+                $j->is_deleted = false;
+                $j->deleted_at = null;
+                $j->deleted_by = null;
+                $j->save();
+            }
+            ActivityLog::log(
+                $request->user()->id,
+                'UPDATE',
+                'Service',
+                "Restored Job Card {$jobCardNo} ({$jobs->count()} watch(es)) from Bin"
+            );
+        });
+
+        return response()->json([
+            'message' => "Job Card {$jobCardNo} restored."
         ]);
     }
 

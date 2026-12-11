@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Header from '../components/Layout/Header';
-import { Plus, Wrench, Calendar, ClipboardList, Printer, CheckCircle, UserCheck, Share2, Edit2, Trash2 } from 'lucide-react';
+import { Plus, Wrench, Calendar, ClipboardList, Printer, CheckCircle, UserCheck, Share2, Edit2, Trash2, RotateCcw } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import PrintableInvoice from '../components/PrintableInvoice';
 import { alertService } from '../utils/alert';
@@ -66,6 +66,8 @@ const ServiceRepair = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [hideDelivered, setHideDelivered] = useState(true);
+  const [showBin, setShowBin] = useState(false);
+  const [binJobs, setBinJobs] = useState([]);
 
   // Pagination for service tracker
   const [currentPage, setCurrentPage] = useState(1);
@@ -199,6 +201,9 @@ const ServiceRepair = () => {
 
       const serviceJobs = await api.getServiceJobs();
       setJobs(Array.isArray(serviceJobs) ? serviceJobs : []);
+
+      const deletedJobs = await api.getServiceJobs('', '', true).catch(() => []);
+      setBinJobs(Array.isArray(deletedJobs) ? deletedJobs : []);
 
       const s = await api.getSettings();
       setSettings(s);
@@ -454,10 +459,30 @@ const ServiceRepair = () => {
 
     try {
       await api.deleteServiceJobCard(group.jobCardNo);
-      alertService.success('Deleted', `Job Card ${group.jobCardNo} deleted.`);
+      alertService.success('Moved to Bin', `Job Card ${group.jobCardNo} moved to Bin.`);
       loadData();
     } catch (err) {
       alertService.error('Delete Failed', err.message || 'Could not delete Job Card.');
+    }
+  };
+
+  const handleRestoreJob = async (job) => {
+    try {
+      await api.restoreServiceJob(job.id);
+      alertService.success('Restored', `Watch item ${job.id} restored from Bin.`);
+      loadData();
+    } catch (err) {
+      alertService.error('Restore Failed', err.message || 'Could not restore watch item.');
+    }
+  };
+
+  const handleRestoreJobCard = async (group) => {
+    try {
+      await api.restoreServiceJobCard(group.jobCardNo);
+      alertService.success('Restored', `Job Card ${group.jobCardNo} restored from Bin.`);
+      loadData();
+    } catch (err) {
+      alertService.error('Restore Failed', err.message || 'Could not restore Job Card.');
     }
   };
 
@@ -843,8 +868,92 @@ const ServiceRepair = () => {
               >
                 {hideDelivered ? `Show Delivered (${deliveredCount})` : 'Hide Delivered'}
               </button>
+              <button
+                onClick={() => setShowBin(b => !b)}
+                className={`btn ${showBin ? 'btn-danger' : 'btn-secondary'}`}
+                style={{ fontSize: '0.8rem', padding: '0.4rem 0.75rem', border: '1px solid var(--border-color)', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                title="View deleted Job Cards in Bin"
+              >
+                <Trash2 size={13} /> Bin ({binJobs.length})
+              </button>
             </div>
             
+            {showBin ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                {(() => {
+                  const binMap = new Map();
+                  (Array.isArray(binJobs) ? binJobs : []).forEach(job => {
+                    if (!job) return;
+                    const jcNo = job.job_card_number || job.id;
+                    if (!binMap.has(jcNo)) {
+                      binMap.set(jcNo, { jobCardNo: jcNo, customer: job.customer, items: [] });
+                    }
+                    binMap.get(jcNo).items.push(job);
+                  });
+                  const binGroups = Array.from(binMap.values());
+                  if (binGroups.length === 0) {
+                    return (
+                      <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                        Service Bin is empty.
+                      </div>
+                    );
+                  }
+                  return binGroups.map(group => {
+                    const isMulti = group.items.length > 1;
+                    return (
+                      <div key={group.jobCardNo} style={{ background: 'var(--surface-card)', border: '1px solid rgba(239,68,68,0.35)', padding: '1.25rem', borderRadius: 'var(--radius-md)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem', gap: '0.5rem', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <span style={{ fontWeight: 700, fontFamily: 'monospace', fontSize: '0.98rem', color: 'var(--error)' }}>
+                              JC: {group.jobCardNo} (Deleted)
+                            </span>
+                            {isMulti && (
+                              <span className="badge badge-danger" style={{ fontSize: '0.7rem' }}>
+                                {group.items.length} Watches
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            onClick={() => handleRestoreJobCard(group)}
+                            className="btn btn-primary btn-sm"
+                            style={{ height: '30px', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0 0.7rem' }}
+                          >
+                            <RotateCcw size={12} /> Restore {isMulti ? 'All' : 'Job Card'}
+                          </button>
+                        </div>
+                        <p style={{ fontSize: '0.9rem', margin: '0 0 0.75rem 0' }}>
+                          Customer: <strong>{group.customer?.name}</strong> ({group.customer?.phone})
+                        </p>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+                          {group.items.map((job, idx) => {
+                            const watchName = job.watch_id
+                              ? `${job.watch?.brand || ''} ${job.watch?.model || ''}`.trim()
+                              : `${job.watch_details?.brand || ''} ${job.watch_details?.model || ''}`.trim();
+                            return (
+                              <div key={job.id} style={{ padding: '0.65rem 0.85rem', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', background: 'var(--surface-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+                                <div style={{ flex: 1, minWidth: '200px' }}>
+                                  <strong>{isMulti ? `#${idx + 1} · ` : ''}{watchName || 'Watch'}</strong>
+                                  <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>Issue: "{job.issue_reported}"</div>
+                                </div>
+                                {isMulti && (
+                                  <button
+                                    onClick={() => handleRestoreJob(job)}
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ height: '30px', display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0 0.65rem' }}
+                                  >
+                                    <RotateCcw size={12} /> Restore
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  });
+                })()}
+              </div>
+            ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               {currentGroups.length > 0 ? (
                 currentGroups.map(group => {
@@ -965,12 +1074,12 @@ const ServiceRepair = () => {
                               </div>
 
                               {/* Per-Watch Action Button */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', alignSelf: 'center', flexWrap: 'wrap' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '0.4rem', alignSelf: 'center', flexShrink: 0 }}>
                                 {job.status !== 'delivered' && !job.billing_invoice_id && (
                                   <button
                                     onClick={() => handleOpenEditModal(job)}
                                     className="btn btn-secondary btn-sm"
-                                    style={{ padding: '0.28rem 0.55rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                    style={{ height: '30px', padding: '0 0.6rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '0.3rem', fontSize: '0.78rem' }}
                                     title="Edit watch details"
                                   >
                                     <Edit2 size={12} /> Edit
@@ -980,8 +1089,8 @@ const ServiceRepair = () => {
                                   <button
                                     onClick={() => handleDeleteJob(job)}
                                     className="btn btn-danger btn-sm"
-                                    style={{ padding: '0.28rem 0.5rem', display: 'inline-flex', alignItems: 'center' }}
-                                    title="Remove this watch from Job Card"
+                                    style={{ height: '30px', width: '30px', padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
+                                    title="Move this watch to Bin"
                                   >
                                     <Trash2 size={12} />
                                   </button>
@@ -990,7 +1099,7 @@ const ServiceRepair = () => {
                                   <button
                                     onClick={() => handleUpdateStatus(job.id, 'ready')}
                                     className="btn btn-secondary btn-sm"
-                                    style={{ borderColor: 'var(--success)', color: 'var(--success)', whiteSpace: 'nowrap' }}
+                                    style={{ height: '30px', padding: '0 0.75rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderColor: 'var(--success)', color: 'var(--success)', whiteSpace: 'nowrap', fontSize: '0.78rem' }}
                                   >
                                     Mark Ready
                                   </button>
@@ -999,7 +1108,7 @@ const ServiceRepair = () => {
                                   <button
                                     onClick={() => handleUpdateStatus(job.id, 'delivered')}
                                     className="btn btn-primary btn-sm"
-                                    style={{ whiteSpace: 'nowrap' }}
+                                    style={{ height: '30px', padding: '0 0.75rem', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', whiteSpace: 'nowrap', fontSize: '0.78rem' }}
                                   >
                                     Deliver & Cash-In
                                   </button>
@@ -1018,6 +1127,7 @@ const ServiceRepair = () => {
                 </div>
               )}
             </div>
+            )}
 
             {/* Pagination Controls */}
             {totalPages > 1 && (

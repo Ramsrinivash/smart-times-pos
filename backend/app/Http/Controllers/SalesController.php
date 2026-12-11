@@ -443,4 +443,82 @@ class SalesController extends Controller
             ]);
         });
     }
+
+    public function restoreSale(Request $request, $id)
+    {
+        $this->ensureCancelColumnsExist();
+
+        return DB::transaction(function () use ($request, $id) {
+            $sale = Sale::with(['items.watch', 'customer'])->findOrFail($id);
+            $user = $request->user();
+
+            if (!$sale->is_cancelled) {
+                return response()->json(['message' => 'This invoice is already active.'], 400);
+            }
+
+            // 1. Re-mark watches as sold (check none were already sold on another bill)
+            foreach ($sale->items as $item) {
+                if ($item->watch && !str_starts_with($item->watch->id, 'SVC-')) {
+                    if ($item->watch->status === 'sold') {
+                        return response()->json([
+                            'message' => "Cannot restore {$sale->id}: Watch {$item->watch->id} was already sold on another invoice."
+                        ], 400);
+                    }
+                    $item->watch->status = 'sold';
+                    $item->watch->save();
+                }
+            }
+
+            // 2. Re-link ServiceJob if this was a service bill
+            foreach ($sale->items as $item) {
+                if ($item->watch_id && str_starts_with($item->watch_id, 'SVC-')) {
+                    $jobId = substr($item->watch_id, 4);
+                    $job = \App\Models\ServiceJob::find($jobId);
+                    if ($job && empty($job->billing_invoice_id)) {
+                        $job->status = 'delivered';
+                        $job->actual_cost = $sale->net_amount;
+                        $job->actual_delivery_date = $sale->invoice_date;
+                        $job->billing_invoice_id = $sale->id;
+                        $job->save();
+                    }
+                }
+            }
+
+            // 3. Re-apply customer dues & loyalty points
+            if ($sale->customer) {
+                $customer = $sale->customer;
+                if ($sale->is_credit_sale) {
+                    $customer->outstanding_dues = (double) $customer->outstanding_dues + (double) $sale->net_amount;
+                }
+
+                // Reverse the refund ledger entry created during cancellation
+                $refunded = LoyaltyLedger::where('reference_id', $sale->id)
+                    ->where('transaction_type', 'refund')
+                    ->get();
+                foreach ($refunded as $ref) {
+                    $customer->points_balance = max(0, (int) $customer->points_balance - (int) $ref->points_earned + (int) $ref->points_redeemed);
+                    $ref->delete();
+                }
+                $customer->save();
+            }
+
+            $sale->is_cancelled = false;
+            $sale->cancelled_at = null;
+            $sale->cancelled_by = null;
+            $sale->cancel_reason = null;
+            $sale->save();
+
+            ActivityLog::log(
+                $user->id,
+                'UPDATE',
+                'Sales',
+                "Restored cancelled invoice {$sale->id} (₹" . number_format($sale->net_amount, 2) . ") from Bin"
+            );
+
+            return response()->json([
+                'message' => "Invoice {$sale->id} restored successfully.",
+                'sale' => $sale
+            ]);
+        });
+    }
 }

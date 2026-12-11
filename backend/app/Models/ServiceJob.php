@@ -27,12 +27,16 @@ class ServiceJob extends Model
         'status',
         'terms_accepted',
         'billing_invoice_id',
-        'created_by'
+        'created_by',
+        'is_deleted',
+        'deleted_at',
+        'deleted_by'
     ];
 
     protected $casts = [
         'watch_details' => 'array',
-        'terms_accepted' => 'boolean'
+        'terms_accepted' => 'boolean',
+        'is_deleted' => 'boolean'
     ];
 
     public function customer()

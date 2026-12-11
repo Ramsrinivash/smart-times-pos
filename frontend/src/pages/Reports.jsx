@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Header from '../components/Layout/Header';
 import { useAuth } from '../context/AuthContext';
-import { Download, FileText, BarChart2, TrendingUp, RefreshCw, Users, Wrench, Truck, Eye, Printer, Trash2, Edit3 } from 'lucide-react';
+import { Download, FileText, BarChart2, TrendingUp, RefreshCw, Users, Wrench, Truck, Eye, Printer, Trash2, Edit3, RotateCcw } from 'lucide-react';
 import { exportCSV, exportExcel } from '../utils/exportUtils';
 import PrintableInvoice from '../components/PrintableInvoice';
 import { alertService } from '../utils/alert';
@@ -98,6 +98,24 @@ const Reports = () => {
       loadReport('sales');
     } catch (err) {
       alertService.error('Update Failed', err.message || 'Could not update payment mode.');
+    }
+  };
+
+  const handleRestoreSale = async (sale) => {
+    const confirmed = await alertService.confirm(
+      `Restore Invoice ${sale.id}?`,
+      `This will restore ${sale.id} (₹${Number(sale.net_amount || 0).toLocaleString('en-IN')}) back to active Sales, Profit, and GST totals, and re-mark the watch as sold.`,
+      'Yes, Restore Bill',
+      'Cancel'
+    );
+    if (!confirmed) return;
+
+    try {
+      await api.restoreSale(sale.id);
+      alertService.success('Restored', `Invoice ${sale.id} restored to active Sales.`);
+      loadReport('bin');
+    } catch (err) {
+      alertService.error('Restore Failed', err.message || 'Could not restore invoice.');
     }
   };
 
@@ -441,13 +459,23 @@ const Reports = () => {
                       </td>
                       <td style={{ fontSize: '0.82rem' }}>{s.cancel_reason || 'Cancelled by Admin'}</td>
                       <td style={{ textAlign: 'center' }}>
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          style={{ padding: '0.25rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
-                          onClick={() => handleViewInvoice(s)}
-                        >
-                          <Eye size={13} /> View
-                        </button>
+                        <div style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center' }}>
+                          <button
+                            className="btn btn-secondary btn-sm"
+                            style={{ padding: '0.25rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            onClick={() => handleViewInvoice(s)}
+                          >
+                            <Eye size={13} /> View
+                          </button>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            style={{ padding: '0.25rem 0.6rem', fontSize: '0.76rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                            onClick={() => handleRestoreSale(s)}
+                            title="Restore invoice back to active Sales"
+                          >
+                            <RotateCcw size={12} /> Restore
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )) : (

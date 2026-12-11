@@ -358,6 +358,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/sales/{id}', [SalesController::class, 'show']);
     Route::post('/sales/{id}/settle', [SalesController::class, 'settleDebt']);
     Route::post('/sales/{id}/cancel', [SalesController::class, 'cancelSale'])->middleware('role:admin');
+    Route::post('/sales/{id}/restore', [SalesController::class, 'restoreSale'])->middleware('role:admin');
     Route::put('/sales/{id}/payment-mode', [SalesController::class, 'updatePaymentMode'])->middleware('role:admin');
 
     // Sales Returns Routes
@@ -376,7 +377,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/services/{id}', [ServiceController::class, 'show']);
     Route::put('/services/{id}', [ServiceController::class, 'update']);
     Route::delete('/services/card/{jobCardNo}', [ServiceController::class, 'destroyCard']);
+    Route::post('/services/card/{jobCardNo}/restore', [ServiceController::class, 'restoreCard']);
     Route::delete('/services/{id}', [ServiceController::class, 'destroy']);
+    Route::post('/services/{id}/restore', [ServiceController::class, 'restore']);
     Route::put('/services/{id}/status', [ServiceController::class, 'updateStatus']);
     Route::post('/services/bill', [ServiceController::class, 'addBill']);
 
