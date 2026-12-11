@@ -28,7 +28,7 @@ const Reports = () => {
   const [gstData, setGstData] = useState({ sales: [], purchases: [] });
   const [cancelledSalesData, setCancelledSalesData] = useState([]);
   const [loading, setLoading] = useState(false);
-  
+
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 50;
 
@@ -37,7 +37,7 @@ const Reports = () => {
   const [viewingBillFile, setViewingBillFile] = useState(null);
 
   useEffect(() => {
-    api.getSettings().then(s => setStoreSettings(s)).catch(() => {});
+    api.getSettings().then(s => setStoreSettings(s)).catch(() => { });
   }, []);
 
   const handleViewInvoice = async (sale) => {
@@ -371,7 +371,7 @@ const Reports = () => {
                 )}
               </table>
             </div>
-            
+
             {/* Pagination Controls */}
             {salesData.length > itemsPerPage && (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem', padding: '0.5rem 0' }}>
@@ -379,16 +379,16 @@ const Reports = () => {
                   Showing {(currentPage - 1) * itemsPerPage + 1} to {Math.min(currentPage * itemsPerPage, salesData.length)} of {salesData.length} entries
                 </span>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <button 
-                    className="btn btn-secondary btn-sm" 
-                    disabled={currentPage === 1} 
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={currentPage === 1}
                     onClick={() => setCurrentPage(p => p - 1)}
                   >
                     Previous
                   </button>
-                  <button 
-                    className="btn btn-secondary btn-sm" 
-                    disabled={currentPage === Math.ceil(salesData.length / itemsPerPage)} 
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={currentPage === Math.ceil(salesData.length / itemsPerPage)}
                     onClick={() => setCurrentPage(p => p + 1)}
                   >
                     Next
@@ -396,7 +396,7 @@ const Reports = () => {
                 </div>
               </div>
             )}
-            
+
 
           </div>
         )}
@@ -476,17 +476,17 @@ const Reports = () => {
                     const cost = s.total_cost || s?.items.reduce((a, si) => a + Number(si.cost_price || 0), 0);
                     const margin = Number(s.net_amount) > 0 ? ((Number(s.total_profit) / Number(s.net_amount)) * 100).toFixed(1) : 0;
                     return [
-                      s.id, 
-                      (s.invoice_type || 'nongst').toUpperCase(), 
-                      s.invoice_date, 
-                      s.customer?.name || 'Walk-in', 
-                      s.net_amount, 
-                      cost, 
-                      s.taxable_cost || cost, 
-                      s.output_gst || 0, 
-                      s.input_gst || 0, 
-                      s.net_tax_payable || 0, 
-                      s.total_profit, 
+                      s.id,
+                      (s.invoice_type || 'nongst').toUpperCase(),
+                      s.invoice_date,
+                      s.customer?.name || 'Walk-in',
+                      s.net_amount,
+                      cost,
+                      s.taxable_cost || cost,
+                      s.output_gst || 0,
+                      s.input_gst || 0,
+                      s.net_tax_payable || 0,
+                      s.total_profit,
                       margin + '%'
                     ];
                   }),
@@ -500,17 +500,17 @@ const Reports = () => {
                     const cost = s.total_cost || s?.items.reduce((a, si) => a + Number(si.cost_price || 0), 0);
                     const margin = Number(s.net_amount) > 0 ? ((Number(s.total_profit) / Number(s.net_amount)) * 100).toFixed(1) : 0;
                     return [
-                      s.id, 
-                      (s.invoice_type || 'nongst').toUpperCase(), 
-                      s.invoice_date, 
-                      s.customer?.name || 'Walk-in', 
-                      s.net_amount, 
-                      cost, 
-                      s.taxable_cost || cost, 
-                      s.output_gst || 0, 
-                      s.input_gst || 0, 
-                      s.net_tax_payable || 0, 
-                      s.total_profit, 
+                      s.id,
+                      (s.invoice_type || 'nongst').toUpperCase(),
+                      s.invoice_date,
+                      s.customer?.name || 'Walk-in',
+                      s.net_amount,
+                      cost,
+                      s.taxable_cost || cost,
+                      s.output_gst || 0,
+                      s.input_gst || 0,
+                      s.net_tax_payable || 0,
+                      s.total_profit,
                       margin + '%'
                     ];
                   }),
@@ -715,16 +715,16 @@ const Reports = () => {
                   Showing {(currentPage - 1) * itemsPerPage + 1} to {Math.min(currentPage * itemsPerPage, purchaseLedger.length)} of {purchaseLedger.length} entries
                 </span>
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <button 
-                    className="btn btn-secondary btn-sm" 
-                    disabled={currentPage === 1} 
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={currentPage === 1}
                     onClick={() => setCurrentPage(p => p - 1)}
                   >
                     Previous
                   </button>
-                  <button 
-                    className="btn btn-secondary btn-sm" 
-                    disabled={currentPage === Math.ceil(purchaseLedger.length / itemsPerPage)} 
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    disabled={currentPage === Math.ceil(purchaseLedger.length / itemsPerPage)}
                     onClick={() => setCurrentPage(p => p + 1)}
                   >
                     Next
@@ -924,9 +924,9 @@ const Reports = () => {
           const monthName = new Date(2000, Number(gstMonth) - 1).toLocaleString('en-IN', { month: 'long' });
           const totalGstSales = (gstData.sales || []).flatMap(s => (s?.items || [])).reduce((a, si) => a + Number(si?.gst_amount || 0), 0);
           const totalTaxableSales = (gstData.sales || []).flatMap(s => (s?.items || [])).reduce((a, si) => a + (Number(si?.price_sold || 0) - Number(si?.discount_amount || 0)), 0);
-          
-          const totalGstPurchases = (gstData.purchases || []).flatMap(p => (p?.watches || [])).reduce((a, w) => a + (Number(w?.cost_price || 0) - (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18)/100)))), 0);
-          const totalTaxablePurchases = (gstData.purchases || []).flatMap(p => (p?.watches || [])).reduce((a, w) => a + (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18)/100))), 0);
+
+          const totalGstPurchases = (gstData.purchases || []).flatMap(p => (p?.watches || [])).reduce((a, w) => a + (Number(w?.cost_price || 0) - (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18) / 100)))), 0);
+          const totalTaxablePurchases = (gstData.purchases || []).flatMap(p => (p?.watches || [])).reduce((a, w) => a + (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18) / 100))), 0);
 
           const netTaxDiff = totalGstSales - totalGstPurchases;
           const isPayable = netTaxDiff > 0;
@@ -937,7 +937,7 @@ const Reports = () => {
 
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
-              
+
               {/* ── TOP AUDITOR SUBMISSION & NET GST RECOVERY SUMMARY CARD ── */}
               <div className="card" style={{ background: 'linear-gradient(135deg, rgba(212,175,55,0.06) 0%, rgba(20,20,25,0.95) 100%)', border: '1px solid var(--primary-gold)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '1rem' }}>
@@ -953,7 +953,7 @@ const Reports = () => {
                     <button className="btn btn-secondary btn-sm" onClick={() => {
                       const subject = encodeURIComponent(`GST Filing Summary - ${monthName} ${gstYear} - Smart Times`);
                       const body = encodeURIComponent(
-`Dear Auditor,
+                        `Dear Auditor,
 
 Please find the official GST summary for ${monthName} ${gstYear} (Smart Times POS):
 
@@ -961,15 +961,15 @@ Please find the official GST summary for ${monthName} ${gstYear} (Smart Times PO
    • Invoices Count: ${(gstData.sales || []).length}
    • Taxable Value: ₹${totalTaxableSales.toFixed(2)}
    • Total GST Collected: ₹${totalGstSales.toFixed(2)}
-     - CGST: ₹${(totalGstSales/2).toFixed(2)}
-     - SGST: ₹${(totalGstSales/2).toFixed(2)}
+     - CGST: ₹${(totalGstSales / 2).toFixed(2)}
+     - SGST: ₹${(totalGstSales / 2).toFixed(2)}
 
 2. INPUT TAX CREDIT (Supplier Purchases):
    • Purchase Bills Count: ${(gstData.purchases || []).length}
    • Taxable Base Cost: ₹${totalTaxablePurchases.toFixed(2)}
    • Total Input GST Claimable: ₹${totalGstPurchases.toFixed(2)}
-     - CGST: ₹${(totalGstPurchases/2).toFixed(2)}
-     - SGST: ₹${(totalGstPurchases/2).toFixed(2)}
+     - CGST: ₹${(totalGstPurchases / 2).toFixed(2)}
+     - SGST: ₹${(totalGstPurchases / 2).toFixed(2)}
 
 3. NET TAX STATUS FOR GSTR-3B:
    • Status: ${isPayable ? `PAYABLE TO GOVERNMENT: ₹${netTaxDiff.toFixed(2)}` : `EXCESS INPUT CREDIT CARRY FORWARD: ₹${Math.abs(netTaxDiff).toFixed(2)}`}
@@ -1064,8 +1064,8 @@ Smart Times Showroom Management`);
                       {fmt(Math.abs(netTaxDiff))}
                     </div>
                     <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '0.25rem' }}>
-                      {isPayable 
-                        ? 'Amount to pay in GSTR-3B before 20th' 
+                      {isPayable
+                        ? 'Amount to pay in GSTR-3B before 20th'
                         : 'No cash tax to pay; balance rolls over to next month'}
                     </div>
                   </div>
@@ -1137,8 +1137,8 @@ Smart Times Showroom Management`);
                             <td style={{ fontWeight: 600, color: '#3b82f6' }}>{fmt(r.total_gst_paid)}</td>
                             <td style={{ fontWeight: 600, color: 'var(--success)' }}>{fmt(r.gst_recovered)}</td>
                             <td>
-                              <span style={{ 
-                                fontWeight: 700, 
+                              <span style={{
+                                fontWeight: 700,
                                 color: r.pending_gst_balance > 0 ? '#eab308' : 'var(--success)',
                                 background: r.pending_gst_balance > 0 ? 'rgba(234, 179, 8, 0.1)' : 'rgba(34, 197, 94, 0.1)',
                                 padding: '2px 8px',
@@ -1275,24 +1275,24 @@ Smart Times Showroom Management`);
                     <button className="btn btn-secondary btn-sm" onClick={() => exportCSV(
                       ['Supplier Bill No', 'Date', 'Supplier', 'Watch Serial', 'HSN', 'Taxable Value', 'CGST', 'SGST', 'Total GST', 'Total Amount'],
                       (gstData.purchases || []).flatMap(p => (p?.watches || []).map(w => {
-                         const taxableValue = (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18)/100)));
-                         const totalGst = (Number(w?.cost_price || 0) - taxableValue);
-                         return [
-                           p.invoice_number || p.id, p.purchase_date, p.supplier_name,
-                           w.id, w.hsn_code || '9102', taxableValue, totalGst / 2, totalGst / 2, totalGst, Number(w?.cost_price || 0)
-                         ];
+                        const taxableValue = (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18) / 100)));
+                        const totalGst = (Number(w?.cost_price || 0) - taxableValue);
+                        return [
+                          p.invoice_number || p.id, p.purchase_date, p.supplier_name,
+                          w.id, w.hsn_code || '9102', taxableValue, totalGst / 2, totalGst / 2, totalGst, Number(w?.cost_price || 0)
+                        ];
                       })),
                       'gst_input_report'
                     )}><Download size={13} /> Export CSV</button>
                     <button className="btn btn-primary btn-sm" onClick={() => exportExcel(
                       ['Supplier Bill No', 'Date', 'Supplier', 'Watch Serial', 'HSN', 'Taxable Value', 'CGST', 'SGST', 'Total GST', 'Total Amount'],
                       (gstData.purchases || []).flatMap(p => (p?.watches || []).map(w => {
-                         const taxableValue = (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18)/100)));
-                         const totalGst = (Number(w?.cost_price || 0) - taxableValue);
-                         return [
-                           p.invoice_number || p.id, p.purchase_date, p.supplier_name,
-                           w.id, w.hsn_code || '9102', taxableValue, totalGst / 2, totalGst / 2, totalGst, Number(w?.cost_price || 0)
-                         ];
+                        const taxableValue = (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18) / 100)));
+                        const totalGst = (Number(w?.cost_price || 0) - taxableValue);
+                        return [
+                          p.invoice_number || p.id, p.purchase_date, p.supplier_name,
+                          w.id, w.hsn_code || '9102', taxableValue, totalGst / 2, totalGst / 2, totalGst, Number(w?.cost_price || 0)
+                        ];
                       })),
                       'gst_input_report', 'GST Input Report'
                     )}><Download size={13} /> Export Excel</button>
@@ -1307,7 +1307,7 @@ Smart Times Showroom Management`);
                     </tr></thead>
                     <tbody>
                       {(gstData.purchases && gstData.purchases.length > 0) ? gstData.purchases.flatMap(p => (p?.watches || []).map((w, idx) => {
-                        const taxableValue = (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18)/100)));
+                        const taxableValue = (Number(w?.cost_price || 0) / (1 + (Number(w?.gst_rate ?? 18) / 100)));
                         const totalGst = (Number(w?.cost_price || 0) - taxableValue);
                         return (
                           <tr key={`${p.id}-${idx}`}>

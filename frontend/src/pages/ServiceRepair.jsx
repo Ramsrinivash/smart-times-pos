@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
 import Header from '../components/Layout/Header';
-import { Plus, Wrench, Calendar, ClipboardList, Printer, CheckCircle, UserCheck, Share2 } from 'lucide-react';
+import { Plus, Wrench, Calendar, ClipboardList, Printer, CheckCircle, UserCheck, Share2, Edit2, Trash2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import PrintableInvoice from '../components/PrintableInvoice';
 import { alertService } from '../utils/alert';
@@ -33,6 +33,21 @@ const ServiceRepair = () => {
   const [deliveryInvoiceType, setDeliveryInvoiceType] = useState('non-gst');
   const [isSubmittingDelivery, setIsSubmittingDelivery] = useState(false);
   const [isSubmittingIntake, setIsSubmittingIntake] = useState(false);
+
+  // Edit Job Card Watch Modal state
+  const [editingJob, setEditingJob] = useState(null);
+  const [editForm, setEditForm] = useState({
+    isExternal: true,
+    selectedWatchId: '',
+    externalBrand: '',
+    externalModel: '',
+    externalGender: 'Unisex',
+    issue: '',
+    condition: '',
+    estimate: '',
+    dueDate: ''
+  });
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   const handleOpenJobCardModal = (jobOrList, allJobsList = jobs) => {
     if (Array.isArray(jobOrList)) {
@@ -353,6 +368,96 @@ const ServiceRepair = () => {
       setJobs(prev => prev.map(j => j.id === jobId ? { ...j, status: nextStatus } : j));
     } catch (err) {
       alertService.error('Update Failed', err.message || 'Failed to update job status.');
+    }
+  };
+
+  const handleOpenEditModal = (job) => {
+    const isExt = !job.watch_id;
+    setEditingJob(job);
+    setEditForm({
+      isExternal: isExt,
+      selectedWatchId: job.watch_id || '',
+      externalBrand: job.watch_details?.brand || '',
+      externalModel: job.watch_details?.model || '',
+      externalGender: job.watch_details?.gender || 'Unisex',
+      issue: job.issue_reported || '',
+      condition: job.drop_off_condition || '',
+      estimate: job.estimated_cost != null ? String(job.estimated_cost) : '',
+      dueDate: job.expected_delivery_date || ''
+    });
+  };
+
+  const handleSaveEdit = async (e) => {
+    e.preventDefault();
+    if (!editingJob) return;
+    if ((!editForm.isExternal && !editForm.selectedWatchId) || (editForm.isExternal && !editForm.externalBrand.trim()) || !editForm.issue.trim()) {
+      alertService.warning('Required Fields', 'Please fill out Watch/Brand and Issue Reported.');
+      return;
+    }
+
+    setIsSavingEdit(true);
+    try {
+      const payload = {
+        watch_id: editForm.isExternal ? null : editForm.selectedWatchId,
+        watch_details: editForm.isExternal ? {
+          brand: editForm.externalBrand.trim(),
+          model: editForm.externalModel.trim(),
+          gender: editForm.externalGender || 'Unisex'
+        } : null,
+        issue_reported: editForm.issue.trim(),
+        drop_off_condition: editForm.condition.trim() || null,
+        estimated_cost: editForm.estimate !== '' ? Number(editForm.estimate) : null,
+        expected_delivery_date: editForm.dueDate || null
+      };
+
+      await api.updateServiceJob(editingJob.id, payload);
+      alertService.success('Updated', `Job Card watch item ${editingJob.id} updated.`);
+      setEditingJob(null);
+      loadData();
+    } catch (err) {
+      alertService.error('Update Failed', err.message || 'Could not update job card.');
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
+  const handleDeleteJob = async (job) => {
+    const watchTitle = job.watch_id
+      ? `${job.watch?.brand || ''} ${job.watch?.model || ''}`.trim()
+      : `${job.watch_details?.brand || ''} ${job.watch_details?.model || ''}`.trim();
+
+    const confirmed = await alertService.confirm(
+      `Delete Watch ${job.id}?`,
+      `Remove "${watchTitle || 'Watch'}" from Job Card ${job.job_card_number || job.id}? This cannot be undone.`,
+      'Yes, Delete',
+      'Cancel'
+    );
+    if (!confirmed) return;
+
+    try {
+      await api.deleteServiceJob(job.id);
+      alertService.success('Deleted', `Watch item ${job.id} removed.`);
+      loadData();
+    } catch (err) {
+      alertService.error('Delete Failed', err.message || 'Could not delete watch item.');
+    }
+  };
+
+  const handleDeleteJobCard = async (group) => {
+    const confirmed = await alertService.confirm(
+      `Delete Job Card ${group.jobCardNo}?`,
+      `This will permanently delete Job Card ${group.jobCardNo} (${group.items.length} watch${group.items.length > 1 ? 'es' : ''}) for ${group.customer?.name || 'Customer'}.`,
+      'Yes, Delete Job Card',
+      'Cancel'
+    );
+    if (!confirmed) return;
+
+    try {
+      await api.deleteServiceJobCard(group.jobCardNo);
+      alertService.success('Deleted', `Job Card ${group.jobCardNo} deleted.`);
+      loadData();
+    } catch (err) {
+      alertService.error('Delete Failed', err.message || 'Could not delete Job Card.');
     }
   };
 
@@ -774,6 +879,16 @@ const ServiceRepair = () => {
                           >
                             <Printer size={12} /> Job Card{isMulti ? ` (${group.items.length})` : ''}
                           </button>
+                          {!group.items.some(j => j.status === 'delivered' || j.billing_invoice_id) && (
+                            <button
+                              onClick={() => handleDeleteJobCard(group)}
+                              className="btn btn-danger btn-sm"
+                              style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.28rem 0.55rem' }}
+                              title="Delete entire Job Card"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -850,7 +965,27 @@ const ServiceRepair = () => {
                               </div>
 
                               {/* Per-Watch Action Button */}
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', alignSelf: 'center' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', alignSelf: 'center', flexWrap: 'wrap' }}>
+                                {job.status !== 'delivered' && !job.billing_invoice_id && (
+                                  <button
+                                    onClick={() => handleOpenEditModal(job)}
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ padding: '0.28rem 0.55rem', display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}
+                                    title="Edit watch details"
+                                  >
+                                    <Edit2 size={12} /> Edit
+                                  </button>
+                                )}
+                                {isMulti && job.status !== 'delivered' && !job.billing_invoice_id && (
+                                  <button
+                                    onClick={() => handleDeleteJob(job)}
+                                    className="btn btn-danger btn-sm"
+                                    style={{ padding: '0.28rem 0.5rem', display: 'inline-flex', alignItems: 'center' }}
+                                    title="Remove this watch from Job Card"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                )}
                                 {(job.status === 'received' || job.status === 'in_repair') && (
                                   <button
                                     onClick={() => handleUpdateStatus(job.id, 'ready')}
@@ -1160,6 +1295,151 @@ const ServiceRepair = () => {
                   {isSubmittingIntake ? 'Creating Job Card...' : 'Confirm & Create Job Card'}
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Edit Job Card Watch Modal */}
+        {editingJob && (
+          <div className="modal-overlay" style={{ zIndex: 1100 }}>
+            <div className="modal-content" style={{ maxWidth: '500px', padding: '1.75rem', maxHeight: '90vh', overflowY: 'auto' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '0.75rem' }}>
+                <h3 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Edit2 size={18} color="var(--primary-gold)" /> Edit Job Card Watch
+                </h3>
+                <span style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--primary-gold)', fontSize: '0.88rem' }}>
+                  {editingJob.id}
+                </span>
+              </div>
+
+              <form onSubmit={handleSaveEdit} style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer', fontSize: '0.85rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={editForm.isExternal}
+                      onChange={e => setEditForm(prev => ({ ...prev, isExternal: e.target.checked }))}
+                    />
+                    External Watch (Not purchased from showroom)
+                  </label>
+                </div>
+
+                {editForm.isExternal ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', borderLeft: '3px solid var(--primary-gold)', paddingLeft: '0.75rem' }}>
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label">Brand Name *</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={editForm.externalBrand}
+                        onChange={e => setEditForm(prev => ({ ...prev, externalBrand: e.target.value }))}
+                        required
+                      />
+                    </div>
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label">Model Name</label>
+                      <input
+                        type="text"
+                        className="form-control"
+                        value={editForm.externalModel}
+                        onChange={e => setEditForm(prev => ({ ...prev, externalModel: e.target.value }))}
+                      />
+                    </div>
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label">Watch Gender *</label>
+                      <select
+                        className="form-control"
+                        value={editForm.externalGender}
+                        onChange={e => setEditForm(prev => ({ ...prev, externalGender: e.target.value }))}
+                        required
+                      >
+                        <option value="Male">Male</option>
+                        <option value="Female">Female</option>
+                        <option value="Unisex">Unisex</option>
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">Select Sold Showroom Watch *</label>
+                    <select
+                      className="form-control"
+                      value={editForm.selectedWatchId}
+                      onChange={e => setEditForm(prev => ({ ...prev, selectedWatchId: e.target.value }))}
+                      required
+                    >
+                      <option value="">-- Choose Watch --</option>
+                      {registeredWatches.map(w => (
+                        <option key={w.id} value={w.id}>{w.brand} {w.model} (Serial: {w.id})</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Issue Reported *</label>
+                  <textarea
+                    className="form-control"
+                    rows="2"
+                    value={editForm.issue}
+                    onChange={e => setEditForm(prev => ({ ...prev, issue: e.target.value }))}
+                    required
+                  />
+                </div>
+
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Drop-off Condition / Physical Checks</label>
+                  <input
+                    type="text"
+                    className="form-control"
+                    value={editForm.condition}
+                    onChange={e => setEditForm(prev => ({ ...prev, condition: e.target.value }))}
+                  />
+                </div>
+
+                <div className="form-row" style={{ margin: 0 }}>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">Estimated Cost (₹)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="form-control"
+                      value={editForm.estimate}
+                      onChange={e => setEditForm(prev => ({ ...prev, estimate: e.target.value }))}
+                    />
+                  </div>
+                  <div className="form-group" style={{ margin: 0 }}>
+                    <label className="form-label">Expected Date</label>
+                    <input
+                      type="date"
+                      className="form-control"
+                      value={editForm.dueDate}
+                      onChange={e => setEditForm(prev => ({ ...prev, dueDate: e.target.value }))}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '0.75rem', marginTop: '0.75rem', borderTop: '1px solid var(--border-color)', paddingTop: '1rem' }}>
+                  <button
+                    type="button"
+                    onClick={() => setEditingJob(null)}
+                    disabled={isSavingEdit}
+                    className="btn btn-secondary"
+                    style={{ flex: 1 }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingEdit}
+                    className="btn btn-primary"
+                    style={{ flex: 1.5, fontWeight: 700 }}
+                  >
+                    {isSavingEdit ? 'Saving...' : 'Save Changes'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         )}

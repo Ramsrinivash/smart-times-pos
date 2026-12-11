@@ -210,6 +210,15 @@ export const api = {
   addServiceJob: async (data) => {
     return requestWithFallback('/services', { method: 'POST', body: JSON.stringify(data) }, () => mockAPI.addServiceJob(data));
   },
+  updateServiceJob: async (id, data) => {
+    return requestWithFallback(`/services/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) });
+  },
+  deleteServiceJob: async (id) => {
+    return requestWithFallback(`/services/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+  deleteServiceJobCard: async (jobCardNo) => {
+    return requestWithFallback(`/services/card/${encodeURIComponent(jobCardNo)}`, { method: 'DELETE' });
+  },
   updateServiceJobStatus: async (id, status, actualCost = null) => {
     return requestWithFallback(`/services/${id}/status`, { method: 'PUT', body: JSON.stringify({ status, actual_cost: actualCost }) }, () => mockAPI.updateServiceJobStatus(id, status, actualCost));
   },

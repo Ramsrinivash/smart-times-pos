@@ -374,6 +374,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/services', [ServiceController::class, 'index']);
     Route::post('/services', [ServiceController::class, 'store']);
     Route::get('/services/{id}', [ServiceController::class, 'show']);
+    Route::put('/services/{id}', [ServiceController::class, 'update']);
+    Route::delete('/services/card/{jobCardNo}', [ServiceController::class, 'destroyCard']);
+    Route::delete('/services/{id}', [ServiceController::class, 'destroy']);
     Route::put('/services/{id}/status', [ServiceController::class, 'updateStatus']);
     Route::post('/services/bill', [ServiceController::class, 'addBill']);
 

@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\Sale;
 use App\Models\Setting;
 use App\Models\LoyaltyLedger;
+use App\Models\ActivityLog;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -221,6 +222,109 @@ class ServiceController extends Controller
     {
         $job = ServiceJob::with(['customer', 'watch', 'user'])->findOrFail($id);
         return response()->json($job);
+    }
+
+    public function update(Request $request, $id)
+    {
+        $this->ensureJobCardNumberColumn();
+        $job = ServiceJob::findOrFail($id);
+
+        if ($job->status === 'delivered' || !empty($job->billing_invoice_id)) {
+            return response()->json([
+                'message' => 'Cannot edit a watch that has already been delivered and billed.'
+            ], 400);
+        }
+
+        $request->validate([
+            'watch_id' => 'nullable|exists:watches,id',
+            'watch_details' => 'nullable|array',
+            'issue_reported' => 'required|string',
+            'drop_off_condition' => 'nullable|string',
+            'estimated_cost' => 'nullable|numeric|min:0',
+            'expected_delivery_date' => 'nullable|date',
+        ]);
+
+        $job->watch_id = $request->watch_id;
+        $job->watch_details = $request->watch_id ? null : $request->watch_details;
+        $job->issue_reported = $request->issue_reported;
+        $job->drop_off_condition = $request->drop_off_condition;
+        $job->estimated_cost = $request->estimated_cost;
+        $job->expected_delivery_date = $request->expected_delivery_date;
+        $job->save();
+
+        ActivityLog::log(
+            $request->user()->id,
+            'UPDATE',
+            'Service',
+            "Updated Job Card watch item {$job->id}"
+        );
+
+        return response()->json([
+            'message' => 'Job Card updated successfully',
+            'job' => $job->load(['customer', 'watch'])
+        ]);
+    }
+
+    public function destroy(Request $request, $id)
+    {
+        $this->ensureJobCardNumberColumn();
+        $job = ServiceJob::findOrFail($id);
+
+        if ($job->status === 'delivered' || !empty($job->billing_invoice_id)) {
+            return response()->json([
+                'message' => 'Cannot delete a watch that has already been delivered and billed.'
+            ], 400);
+        }
+
+        $jcNo = $job->job_card_number ?: $job->id;
+        $job->delete();
+
+        ActivityLog::log(
+            $request->user()->id,
+            'DELETE',
+            'Service',
+            "Deleted watch item {$id} from Job Card {$jcNo}"
+        );
+
+        return response()->json([
+            'message' => "Watch item {$id} deleted successfully."
+        ]);
+    }
+
+    public function destroyCard(Request $request, $jobCardNo)
+    {
+        $this->ensureJobCardNumberColumn();
+        $jobs = ServiceJob::where('job_card_number', $jobCardNo)
+            ->orWhere('id', $jobCardNo)
+            ->get();
+
+        if ($jobs->isEmpty()) {
+            return response()->json(['message' => 'Job Card not found.'], 404);
+        }
+
+        foreach ($jobs as $j) {
+            if ($j->status === 'delivered' || !empty($j->billing_invoice_id)) {
+                return response()->json([
+                    'message' => 'Cannot delete this Job Card because one or more watches are already delivered and billed.'
+                ], 400);
+            }
+        }
+
+        DB::transaction(function () use ($jobs, $request, $jobCardNo) {
+            foreach ($jobs as $j) {
+                $j->delete();
+            }
+            ActivityLog::log(
+                $request->user()->id,
+                'DELETE',
+                'Service',
+                "Deleted entire Job Card {$jobCardNo} ({$jobs->count()} watch(es))"
+            );
+        });
+
+        return response()->json([
+            'message' => "Job Card {$jobCardNo} deleted successfully."
+        ]);
     }
 
     public function updateStatus(Request $request, $id)
