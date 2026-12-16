@@ -453,6 +453,31 @@ const PrintableInvoice = ({
           </div>
         )}
 
+        {/* ── SERVICE TERMS & AGREEMENT (on Service & Repair bills) ─────────── */}
+        {(() => {
+          const isServiceBill =
+            (invoice?.notes && invoice.notes.toLowerCase().includes('service')) ||
+            (Array.isArray(invoice?.items) && invoice.items.some(i => String(i.watch_id || '').startsWith('SVC-')));
+          if (!isServiceBill) return null;
+          const termsText =
+            storeSettings?.job_card_terms?.trim() ||
+            '1. Service repairs carry a 6 Months (180 Days) warranty period on replaced parts/labor.\n2. If water damage or tampering occurs, this service warranty is void.\n3. Please produce this card at delivery. Unclaimed items after 90 days are subject to disposal.';
+          return (
+            <div style={{
+              borderTop: dividerStyle,
+              paddingTop: '6px',
+              marginTop: '6px',
+              fontSize: '0.7rem',
+              color: '#444',
+              lineHeight: 1.4,
+              whiteSpace: 'pre-line',
+            }}>
+              <div style={{ fontWeight: 700, marginBottom: '2px', fontSize: '0.72rem' }}>TERMS &amp; SERVICE AGREEMENT:</div>
+              {termsText}
+            </div>
+          );
+        })()}
+
         {/* ── SIGNATURE ────────────────────────────────────────────────────── */}
         {t.showSignature && !isThermal && (
           <div style={{

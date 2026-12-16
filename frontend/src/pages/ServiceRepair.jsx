@@ -1264,11 +1264,10 @@ const ServiceRepair = () => {
                 </tbody>
               </table>
 
-              <div style={{ fontSize: '0.7rem', color: '#444', lineHeight: 1.4, marginBottom: '2.5rem' }}>
-                <p style={{ fontWeight: 700, margin: '0 0 0.2rem 0', fontSize: '0.75rem' }}>TERMS & SERVICE AGREEMENT:</p>
-                1. Service repairs carry a 6 Months (180 Days) warranty period on replaced parts/labor.<br/>
-                2. If water damage or tampering occurs, this service warranty is void.<br/>
-                3. Please produce this card at delivery. Unclaimed items after 90 days are subject to disposal.
+              <div style={{ fontSize: '0.7rem', color: '#444', lineHeight: 1.4, marginBottom: '2.5rem', whiteSpace: 'pre-line' }}>
+                <p style={{ fontWeight: 700, margin: '0 0 0.2rem 0', fontSize: '0.75rem' }}>TERMS &amp; SERVICE AGREEMENT:</p>
+                {settings?.job_card_terms?.trim() ||
+                  '1. Service repairs carry a 6 Months (180 Days) warranty period on replaced parts/labor.\n2. If water damage or tampering occurs, this service warranty is void.\n3. Please produce this card at delivery. Unclaimed items after 90 days are subject to disposal.'}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '1.5rem', fontSize: '0.8rem' }}>

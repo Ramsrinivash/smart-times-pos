@@ -104,14 +104,20 @@ class ReportController extends Controller
             ->get();
 
         $activeStatuses = ['received', 'in_repair', 'ready'];
-        $jobsDueToday = ServiceJob::whereDate('expected_delivery_date', $today)
+        $jobsDueToday = ServiceJob::where('is_deleted', false)
+            ->whereDate('expected_delivery_date', $today)
             ->whereIn('status', $activeStatuses)
             ->count();
-        $jobsOverdue = ServiceJob::whereDate('expected_delivery_date', '<', $today)
+        $jobsOverdue = ServiceJob::where('is_deleted', false)
+            ->whereDate('expected_delivery_date', '<', $today)
             ->whereIn('status', $activeStatuses)
             ->count();
-        $jobsReady = ServiceJob::where('status', 'ready')->count();
-        $jobsActive = ServiceJob::whereIn('status', $activeStatuses)->count();
+        $jobsReady = ServiceJob::where('is_deleted', false)
+            ->where('status', 'ready')
+            ->count();
+        $jobsActive = ServiceJob::where('is_deleted', false)
+            ->whereIn('status', $activeStatuses)
+            ->count();
 
         $pendingPaymentsCount = Purchase::where('payment_status', 'pending')->count();
         $pendingPaymentsSum = (double) Purchase::where('payment_status', 'pending')->sum('total_amount');
@@ -503,6 +509,7 @@ class ReportController extends Controller
     {
         $today = Carbon::now()->toDateString();
         $jobs = ServiceJob::with('customer')
+            ->where('is_deleted', false)
             ->whereIn('status', ['received', 'in_repair', 'ready'])
             ->latest()
             ->get();
